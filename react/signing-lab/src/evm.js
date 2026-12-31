@@ -66,6 +66,8 @@ export async function transaction(
     ? transfer.encodeFunctionData("transfer", [target, value])
     : "0x";
   const base = {
+    type: 1,
+    accessList: [],
     to: token ? getAddress(token) : target,
     value: token ? 0n : value,
     data,
@@ -81,7 +83,6 @@ export async function transaction(
     gasPrice,
     gasLimit,
     chainId: 97,
-    type: 0,
   });
   const params = [
     {
@@ -92,7 +93,7 @@ export async function transaction(
       nonce: toQuantity(nonce),
       gasPrice: toQuantity(gasPrice),
       gas: toQuantity(gasLimit),
-      type: "0x0",
+      type: toQuantity(base.type),
     },
   ];
   return operation(params, getAddress(from), (out, r) => {

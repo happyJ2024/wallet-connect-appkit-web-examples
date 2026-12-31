@@ -9,7 +9,7 @@ export const chains = [
     "personal_sign",
     "eth_signTransaction",
     "EIP-191 · UTF-8 → Hex",
-    "EIP-155 · Nonce / Gas Price / Gas Limit",
+    "Type 1 · EIP-2930 · Nonce / Gas Price / Gas Limit",
     "代币合约地址",
     "wei",
     "#edac03",

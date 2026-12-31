@@ -59,7 +59,10 @@ test("BSC · message, native and BEP-20", async () => {
   for (const token of ["", presets.BSC.contractAddress]) {
     const op = await evm.transaction(from, { to, value: 1n, token }, rpc);
     const { gas, ...args } = op.params[0];
+    assert.equal(args.type, "0x1");
+    assert.deepEqual(args.accessList, []);
     const signed = await k.signTransaction({ ...args, gasLimit: gas });
+    assert(signed.startsWith("0x01"));
     assert.match(evm.transactionSignature(signed), /^0x[0-9a-f]{130}$/);
     await verify(
       op,
@@ -641,14 +644,24 @@ test("EVM · identify changes to type and fees independently of the signer", asy
   );
   assert.deepEqual(
     out.diffs.map((d) => d.field),
-    ["type", "gasPrice", "gasLimit"],
+    ["gasPrice", "gasLimit"],
   );
   assert.equal(await op.verify(raw), false);
-  const wrong = await op.analyze(
-    await other.signTransaction({
+  const legacy = await op.analyze(
+    await k.signTransaction({
       ...tx,
       type: 0,
       accessList: null,
+      gasPrice: 100000000n,
+      gasLimit: 21000n,
+    }),
+  );
+  assert.deepEqual(legacy.diffs, [
+    { field: "type", expected: "1", actual: "0" },
+  ]);
+  const wrong = await op.analyze(
+    await other.signTransaction({
+      ...tx,
       gasPrice: 100000000n,
       gasLimit: 21000n,
     }),

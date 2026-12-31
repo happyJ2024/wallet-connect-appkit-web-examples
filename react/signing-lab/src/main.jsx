@@ -623,7 +623,7 @@ function Lab({ session, c, busy, setBusy, connect }) {
             <span>
               {tx
                 ? [
-                    "from, to, value, data, nonce, gas, gasPrice, chainId, type",
+                    "from, to, value, data, nonce, gas, gasPrice, chainId, type, accessList",
                     "account, psbt, signInputs, broadcast: false, autoFinalize: false",
                     "pubkey, transaction",
                     "address, transaction",

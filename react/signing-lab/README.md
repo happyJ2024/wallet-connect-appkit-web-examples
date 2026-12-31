@@ -13,7 +13,7 @@ Nginx 只发布 dist。钱包连接使用 WalletConnect Sign Client。扫码或�
 
 | 网络 | 消息 | 交易 | 测试资产和限制 |
 |---|---|---|---|
-| BSC Testnet | personal_sign | eth_signTransaction | BNB 与 DOGP（BEP-20）。需钱包返回 EIP-155 原始签名交易。可调整 Gas Limit。 |
+| BSC Testnet | personal_sign | eth_signTransaction | BNB 与 DOGP（BEP-20）。使用 Type 1（EIP-2930），默认访问列表为空。可调整 Gas Limit。 |
 | Bitcoin Testnet | signMessage | signPsbt | 原生 SegWit 或 Taproot。单笔已确认 UTXO，找零回原地址。需返回未最终封装的 PSBT。 |
 | Solana Devnet | solana_signMessage | solana_signTransaction | SOL、PYUSD（Token-2022）与标准 SPL Token。接收地址为钱包地址，自动派生 ATA。 |
 | TRON Shasta | tron_signMessage | tron_signTransaction | TRX 与 TGAP（TRC-20）。消息使用 signMessageV2。 |
