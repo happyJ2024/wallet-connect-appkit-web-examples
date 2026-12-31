@@ -16,7 +16,7 @@ Nginx 只发布 dist。钱包连接使用 WalletConnect Sign Client。扫码或�
 | BSC Testnet | personal_sign | eth_signTransaction | BNB 与 DOGP（BEP-20）。使用 Type 1（EIP-2930），默认访问列表为空。可调整 Gas Limit。 |
 | Bitcoin Testnet4 | signMessage | signPsbt | 原生 SegWit 或 Taproot。单笔已确认 UTXO，找零回原地址。需返回未最终封装的 PSBT。 |
 | Solana Devnet | solana_signMessage | solana_signTransaction | SOL、PYUSD（Token-2022）与标准 SPL Token。接收地址为钱包地址，自动派生 ATA。 |
-| TRON Shasta | tron_signMessage | 不支持 | 仅支持消息签名，使用 signMessageV2。 |
+| TRON Shasta | tron_signMessage | tron_signTransaction | TRX 与 TGAP（TRC-20）。消息使用 signMessageV2。 |
 | Sui Testnet | sui_signPersonalMessage | sui_signTransaction | SUI 与 USDC（Coin<T>）。钱包需要可用的 Gas 对象。 |
 
 预设资产按币种输入十进制数量，Bitcoin 默认 1,000 sat，其余默认一个最小单位。签名前核对页面显示的整数。自定义代币直接输入最小单位正整数。测试验签不保证交易可上链。RPC 可能需要余额或真实的链上对象。每次切换链、账户、消息或交易字段后重新签名。
@@ -35,6 +35,7 @@ Bitcoin 消息仅支持原生 SegWit P2WPKH 的传统 ECDSA 签名。支持 Hex 
 | BSC | 交易类型、链 ID、Nonce、Gas、收款地址、wei 数量、合约调用与转账参数 |
 | Bitcoin | 输入、输出、找零、矿工费、锁定时间、签名范围。输入变化时不信任钱包新提供的 UTXO |
 | Solana | 交易版本、付款人、区块哈希、账户列表、程序、指令数据及转账数量 |
+| TRON | 合约、金额、费用限制、区块引用、时间戳、过期时间及交易 ID 与原文的一致性 |
 | Sui | 发送人、Gas 对象和预算、输入对象、命令、纯值和 BCS 编码 |
 
 ## 广播条件预检
@@ -46,4 +47,5 @@ Bitcoin 消息仅支持原生 SegWit P2WPKH 的传统 ECDSA 签名。支持 Hex 
 - BSC 使用钱包实际 Gas 参数检查费用、余额、Nonce 和模拟执行。仅 Gas 单价或上限有变化时，仍可通过预检。请另行确认费用是否可接受。
 - Bitcoin 请求保持 broadcast=false、autoFinalize=false。验签和参数检查通过后，网页将验证过的签名写入原始 PSBT 的本地副本，完成 finalize 并提取交易。网页核对见证数据和交易 ID，计算虚拟大小、费用及费率，检查输出金额、前序交易确认状态、UTXO 花费状态和测试网参考费率。只向公开接口查询前序交易及费率，不上传 PSBT、签名或最终交易。预检不等同于节点内存池验收。
 - Solana 使用原区块哈希模拟。Sui 启用模拟校验，并要求真实 Gas 支付信息。
+- TRON 检查过期时间、引用区块、账户与预估资源费用。TRC-20 还进行合约调用模拟。
 - 其他参数变化按本页面授权规则拦截。节点超时、信息不完整或通过结果已过期时，不显示“符合”。

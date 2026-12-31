@@ -327,12 +327,7 @@ function Lab({ session, c, busy, setBusy, connect }) {
   const [result, show] = useState(null),
     [request, preview] = useState(null);
   const taproot = btc && mode === "p";
-  const kinds = !c.tx
-    ? ["message"]
-    : taproot
-      ? ["transaction"]
-      : ["message", "transaction"];
-  const kind = kinds.includes(form.kind) ? form.kind : kinds[0];
+  const kind = taproot ? "transaction" : form.kind;
   const { text, to, asset, fee } = form,
     tx = kind === "transaction",
     custom = asset !== "native";
@@ -472,17 +467,18 @@ function Lab({ session, c, busy, setBusy, connect }) {
             </label>
           )}
           <div className="tabs">
-            {kinds.map((k) => (
-              <button
-                key={k}
-                className={kind === k ? "on" : ""}
-                onClick={() => change("kind", k)}
-              >
-                {k === "transaction" ? "交易签名" : "消息签名"}
-              </button>
-            ))}
+            {(taproot ? ["transaction"] : ["message", "transaction"]).map(
+              (k) => (
+                <button
+                  key={k}
+                  className={kind === k ? "on" : ""}
+                  onClick={() => change("kind", k)}
+                >
+                  {k === "transaction" ? "交易签名" : "消息签名"}
+                </button>
+              ),
+            )}
           </div>
-          {!c.tx && <p>TRON Shasta 仅支持消息签名。</p>}
           {taproot && (
             <p>Taproot 仅支持交易签名。签消息请切换至 SegWit · P2WPKH。</p>
           )}
@@ -559,16 +555,16 @@ function Lab({ session, c, busy, setBusy, connect }) {
                   数量。钱包会话沿用旧测试网标识，请确认钱包使用 Testnet4。
                 </p>
               )}
-              {btc && (
+              {(c.name === "Bitcoin" || (c.name === "TRON" && custom)) && (
                 <label>
-                  矿工费 · sat
+                  {c.name === "Bitcoin" ? "矿工费 · sat" : "费用上限 · sun"}
                   <input inputMode="numeric" {...bind("fee")} />
                 </label>
               )}
             </>
           )}
           {account && !supported && (
-            <p role="alert">钱包未授权 {method}，请更换支持该方法的钱包。</p>
+            <p role="alert">当前会话未授权 {method}，请重新连接并授权该方法。</p>
           )}
           <button
             className="primary wide"

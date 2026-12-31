@@ -343,7 +343,21 @@ for (const tap of [false, true])
       );
     },
   );
-test("Only the nine signing methods can reach the signer", async () => {
+test("TRON requires transaction approval on an existing message-only session", async () => {
+  const c = chains.find((chain) => chain.name === "TRON");
+  const session = {
+    topic: "old",
+    namespaces: {
+      tron: { accounts: [c.id + ":a"], methods: ["tron_signMessage"] },
+    },
+  };
+  const client = { request: () => assert.fail("Unexpected wallet request") };
+  await assert.rejects(
+    sign(client, session, c, "a", "transaction", {}),
+    /钱包未授权/,
+  );
+});
+test("Only the ten signing methods can reach the signer", async () => {
   const calls = [];
   for (const c of chains) {
     const session = {
@@ -351,7 +365,7 @@ test("Only the nine signing methods can reach the signer", async () => {
       namespaces: {
         [c.id]: {
           accounts: [c.id + ":a"],
-          methods: [c.msg, c.tx ?? "tron_signTransaction"],
+          methods: [c.msg, c.tx],
         },
       },
     };
@@ -378,6 +392,7 @@ test("Only the nine signing methods can reach the signer", async () => {
     "solana_signMessage",
     "solana_signTransaction",
     "tron_signMessage",
+    "tron_signTransaction",
     "sui_signPersonalMessage",
     "sui_signTransaction",
   ]);
@@ -638,7 +653,7 @@ test("One proposal covers all five networks and routes changes through a single 
     assert.deepEqual(n.chains, [c.id]);
     assert.deepEqual(n.methods, [
       c.msg,
-      ...(c.name === "TRON" ? [] : [c.tx]),
+      c.tx,
       ...(c.name === "Bitcoin" ? ["getAccountAddresses"] : []),
     ]);
     session.namespaces[ns] = { ...n, accounts: [c.id + ":account"] };
