@@ -1,3 +1,4 @@
+import { operation, compare, signer, detached } from "./verification.js";
 import { Transaction, coinWithBalance } from "@mysten/sui/transactions";
 import { SuiGrpcClient } from "@mysten/sui/grpc";
 import {
@@ -13,21 +14,38 @@ export function intent(from, bytes, key) {
     key === "message"
       ? verifyPersonalMessageSignature
       : verifyTransactionSignature;
-  return {
-    params: { [key]: encoded, account: from, chain: "sui:testnet" },
-    verify: async (r) => {
-      if (
-        [r.bytes, r.transactionBlockBytes, r[key]].some(
-          (x) => x != null && x !== encoded,
-        )
-      )
-        return false;
-      const pk = await verify(bytes, r.signature ?? r, {
-        address: normalizeSuiAddress(from),
-      });
-      return pk.toSuiAddress() === normalizeSuiAddress(from);
-    },
-  };
+  const params = { [key]: encoded, account: from, chain: "sui:testnet" };
+  return operation(params, normalizeSuiAddress(from), async (out, r) => {
+    const payload = r.bytes ?? r.transactionBlockBytes ?? r[key];
+    const actual = payload == null ? bytes : Buffer.from(payload, "base64");
+    if (payload != null) {
+      check(actual.toString("base64") === payload, "Base64 格式无效");
+      if (key === "transaction") {
+        compare(out, transactionFields(bytes), transactionFields(actual));
+        if (out.parameters && encoded !== payload)
+          compare(out, encoded, payload, "BCS");
+      } else compare(out, encoded, payload, "message (Base64)");
+      for (const field of ["bytes", "transactionBlockBytes", key]) {
+        if (r[field] != null && r[field] !== payload)
+          compare(out, payload, r[field], field);
+      }
+    }
+    const pk = await verify(actual, r.signature ?? r);
+    signer(out, pk.toSuiAddress());
+    out.valid = true;
+    if (payload == null) detached(out);
+  });
+}
+function transactionFields(bytes) {
+  const data = Transaction.from(bytes).getData();
+  for (const input of data.inputs) {
+    if (input.Pure) {
+      const raw = Buffer.from(input.Pure.bytes, "base64");
+      if (raw.length === 8) input.u64 = raw.readBigUInt64LE().toString();
+      if (raw.length === 32) input.address = "0x" + raw.toString("hex");
+    }
+  }
+  return data;
 }
 export const message = (from, text) =>
   intent(from, Buffer.from(text), "message");

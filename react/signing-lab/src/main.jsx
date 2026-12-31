@@ -380,7 +380,7 @@ function Lab({ session, c, busy, setBusy, connect }) {
         : api.message(address, text, ...(btc ? [protocol] : []));
       preview(op.params);
       show({ state: "pending", msg: "请在钱包中确认签名…" });
-      await sign(
+      const report = await sign(
         await wallet(),
         session,
         c,
@@ -393,13 +393,25 @@ function Lab({ session, c, busy, setBusy, connect }) {
           show({ state: "pending", msg: "正在验签…", received });
         },
       );
-      show({ state: "success", msg: "验签通过", received });
+      show({ state: "success", msg: "全部检查通过", received, report });
     } catch (e) {
       show({
         state: "fail",
         received,
-        msg: "未通过验证",
-        detail: e.message || String(e),
+        report: e.report,
+        msg:
+          e.report?.parameters === false
+            ? "请求内容有差异"
+            : e.report?.address === false
+              ? "签名地址不一致"
+              : e.report?.valid === false
+                ? "验签未通过"
+                : e.report
+                  ? "验证信息不足"
+                  : "请求未完成",
+        detail: e.report
+          ? "请核对下方检查结果。未广播。"
+          : e.message || String(e),
       });
     } finally {
       setBusy(false);
@@ -644,11 +656,75 @@ function Lab({ session, c, busy, setBusy, connect }) {
                   : "签名返回后自动验证。")}
             </p>
           </div>
+          {result?.report && <Checks report={result.report} tx={tx} />}
           {result?.received && (
             <ResponseView received={result.received} tx={tx} chain={c.name} />
           )}
         </article>
       </aside>
+    </div>
+  );
+}
+const labels = {
+  type: "交易类型",
+  chainId: "链 ID",
+  nonce: "Nonce",
+  gasPrice: "Gas 单价（wei）",
+  gasLimit: "Gas 上限",
+  value: "原生数量（wei）",
+  to: "接收地址 / 合约",
+  data: "调用数据",
+  recentBlockhash: "近期区块哈希",
+  feePayer: "手续费账户",
+  timestamp: "时间戳",
+  expiration: "过期时间",
+  fee_limit: "费用上限（sun）",
+};
+function Checks({ report, tx }) {
+  const { valid, address, parameters, expected, actual, note, diffs } = report;
+  const checks = [
+    ["签名有效性", valid, "有效", "未通过"],
+    ["签名地址", address, "一致", "不一致"],
+    [tx ? "交易参数" : "消息内容", parameters, "一致", "不一致"],
+  ];
+  return (
+    <div className="checks">
+      {checks.map(([title, status, yes, no]) => (
+        <div className="row" key={title}>
+          {title}
+          <strong
+            className={
+              status === null ? "unknown" : status ? "pass" : "mismatch"
+            }
+          >
+            {status === null ? "无法确认" : status ? yes : no}
+          </strong>
+        </div>
+      ))}
+      <div className="addresses">
+        预期地址<code>{expected}</code>验签得出的地址
+        <code>{actual || "无法确认"}</code>
+      </div>
+      {note && <p>{note}</p>}
+      {diffs.length > 0 && (
+        <div className="differences">
+          <h3>参数差异 · {diffs.length} 项</h3>
+          {diffs.map(({ field, expected, actual }, i) => (
+            <div className="difference" key={i}>
+              <b>
+                {labels[field] ? labels[field] + " · " : ""}
+                {field}
+              </b>
+              <div>
+                请求值<code>{expected}</code>
+              </div>
+              <div>
+                返回值<code>{actual}</code>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 }

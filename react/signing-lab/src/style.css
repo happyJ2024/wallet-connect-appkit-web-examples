@@ -451,3 +451,51 @@ nav button {
   font-size: 13px;
   margin-top: 14px;
 }
+.checks {
+  margin: 12px 0;
+  color: var(--muted);
+}
+.checks .pass {
+  color: #007354;
+}
+.checks .mismatch {
+  color: #b63529;
+}
+.addresses,
+.difference {
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  font-size: 13px;
+  margin: 8px 0;
+}
+.checks code {
+  color: #193459;
+  user-select: all;
+  font-size: 13px;
+  padding: 3px 0 6px;
+}
+.differences h3 {
+  font-size: 16px;
+  color: #963b0c;
+  margin: 18px 0 10px;
+}
+.difference {
+  border-color: #f4d1b6;
+  background: #fffaf5;
+  overflow-wrap: anywhere;
+}
+.difference b {
+  display: block;
+  color: #85431f;
+  margin-bottom: 9px;
+}
+.difference div {
+  display: grid;
+  grid-template-columns: 46px minmax(0, 1fr);
+  gap: 6px;
+  align-items: baseline;
+}
+.difference div:last-child code {
+  color: #a83d12;
+}

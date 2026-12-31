@@ -22,6 +22,18 @@ import * as tron from "../src/tron.js";
 const text = "helloworld";
 async function verify(op, r, other) {
   assert.equal(await op.verify(r), true);
+  if (op.params.transaction || op.params.psbt || op.params[0]?.gas) {
+    const out = await other.analyze(r);
+    assert.equal(out.valid, true, JSON.stringify(out));
+    if (out.expected === (await op.analyze(r)).expected) {
+      assert.equal(out.address, true);
+      assert.equal(out.parameters, false);
+      assert(out.diffs.length);
+    } else {
+      assert.equal(out.address, false);
+      assert.equal(out.parameters, true);
+    }
+  }
   assert.notEqual(
     await Promise.resolve()
       .then(() => other.verify(r))
@@ -178,7 +190,7 @@ for (const tap of [false, true])
         : payments.p2wpkh({ pubkey, network });
       const sig = Signer.sign(wif.encode(239, key, true), from, text);
       await verify(btc.message(from, text), sig, btc.message(from, "bad"));
-      assert.equal(btc.message(from, text).verify("smp" + sig), true);
+      assert.equal(await btc.message(from, text).verify("smp" + sig), true);
       if (!tap) {
         const legacy = BitcoinMessage.sign(text, key, true, {
           segwitType: "p2wpkh",
@@ -188,7 +200,7 @@ for (const tap of [false, true])
           legacy,
           btc.message(from, text),
         );
-        assert.equal(btc.message(from, text, "ecdsa").verify(sig), false);
+        assert.equal(await btc.message(from, text, "ecdsa").verify(sig), false);
       } else assert.throws(() => btc.message(from, text, "ecdsa"));
       const prev = new Transaction();
       prev.addInput(randomBytes(32), 0);
@@ -233,6 +245,9 @@ for (const tap of [false, true])
         bytes.toString("hex"),
       );
       bytes[10] ^= 1;
+      const corrupted = await op.analyze({ psbt: signed.toBase64() });
+      assert.equal(corrupted.parameters, true);
+      assert.equal(corrupted.valid, false);
       assert.notEqual(
         await Promise.resolve()
           .then(() => op.verify({ psbt: signed.toBase64() }))
@@ -258,7 +273,9 @@ test("Only the ten signing methods can reach the signer", async () => {
           c,
           "a",
           kind,
-          { verify: () => false },
+          {
+            analyze: () => ({ valid: false, address: null, parameters: null }),
+          },
         ),
       );
     }
@@ -569,7 +586,7 @@ test("Keep rejected signatures and the raw response separate from the verdict", 
       c,
       "a",
       "message",
-      { verify: () => false },
+      { analyze: () => ({ valid: false, address: null, parameters: null }) },
       [],
       (data) => (received = signatureView(evm, "message", data)),
     ),
@@ -590,4 +607,162 @@ test("Keep rejected signatures and the raw response separate from the verdict", 
       .signature,
     "def",
   );
+});
+
+test("EVM · identify changes to type and fees independently of the signer", async () => {
+  const k = Wallet.createRandom(),
+    other = Wallet.createRandom(),
+    from = k.address;
+  const rpc = {
+    getNetwork: () => ({ chainId: 97n }),
+    getTransactionCount: () => 523,
+    send: () => 100000000n,
+  };
+  const op = await evm.transaction(
+    from,
+    { to: from, value: 1n, gas: 21000n },
+    rpc,
+  );
+  const tx = {
+    type: 1,
+    accessList: [],
+    to: from,
+    value: 1n,
+    chainId: 97,
+    nonce: 523,
+    gasPrice: 110000000n,
+    gasLimit: 23100n,
+  };
+  const raw = await k.signTransaction(tx);
+  const out = await op.analyze(raw);
+  assert.deepEqual(
+    [out.valid, out.address, out.parameters],
+    [true, true, false],
+  );
+  assert.deepEqual(
+    out.diffs.map((d) => d.field),
+    ["type", "gasPrice", "gasLimit"],
+  );
+  assert.equal(await op.verify(raw), false);
+  const wrong = await op.analyze(
+    await other.signTransaction({
+      ...tx,
+      type: 0,
+      accessList: null,
+      gasPrice: 100000000n,
+      gasLimit: 21000n,
+    }),
+  );
+  assert.deepEqual(
+    [wrong.valid, wrong.address, wrong.parameters],
+    [true, false, true],
+  );
+  assert.equal(wrong.actual, other.address);
+  const changed = await op.analyze(
+    await k.signTransaction({
+      ...tx,
+      chainId: 1,
+      nonce: 9,
+      to: other.address,
+      value: 12345678901234567890n,
+    }),
+  );
+  assert.equal(
+    changed.diffs.find((d) => d.field === "value").actual,
+    "12345678901234567890",
+  );
+  for (const name of ["chainId", "nonce", "to"])
+    assert(changed.diffs.some((d) => d.field === name));
+  const bad = await op.analyze("0x1234");
+  assert.notEqual(bad.valid, true);
+  assert.equal(bad.address, null);
+  assert.equal(bad.parameters, null);
+});
+test("Solana · compare an altered transfer and a detached signature", async () => {
+  const sender = Keypair.generate(),
+    from = sender.publicKey.toBase58();
+  const to = Keypair.generate().publicKey.toBase58();
+  const build = (value, key) =>
+    sol.transaction(
+      key,
+      { to, value },
+      { getLatestBlockhash: () => ({ blockhash: to }) },
+    );
+  const op = await build(1n, from);
+  const tx = SolTx.from(
+    Buffer.from((await build(3n, from)).params.transaction, "base64"),
+  );
+  tx.sign(sender);
+  const out = await op.analyze({
+    transaction: tx.serialize().toString("base64"),
+  });
+  assert.deepEqual(
+    [out.valid, out.address, out.parameters],
+    [true, true, false],
+  );
+  assert(
+    out.diffs.some(
+      (d) => d.field === "instructions[0].lamports" && d.actual === "3",
+    ),
+  );
+  const detached = await op.analyze({ signature: bs58.encode(tx.signature) });
+  assert.deepEqual(
+    [detached.valid, detached.address, detached.parameters],
+    [false, null, null],
+  );
+  const alternate = Keypair.generate();
+  const other = SolTx.from(
+    Buffer.from(
+      (await build(1n, alternate.publicKey.toBase58())).params.transaction,
+      "base64",
+    ),
+  );
+  other.sign(alternate);
+  const wrong = await op.analyze({
+    transaction: other.serialize().toString("base64"),
+  });
+  assert.deepEqual(
+    [wrong.valid, wrong.address, wrong.parameters],
+    [true, false, false],
+  );
+});
+
+test("WalletConnect · return the report on a mismatch and never request a broadcast", async () => {
+  const k = Wallet.createRandom(),
+    c = chains[0];
+  const op = await evm.transaction(
+    k.address,
+    { to: k.address, value: 1n, gas: 21000n },
+    {
+      getNetwork: () => ({ chainId: 97n }),
+      getTransactionCount: () => 1,
+      send: () => 1n,
+    },
+  );
+  const session = {
+    topic: "test",
+    namespaces: {
+      eip155: { accounts: [c.id + ":" + k.address], methods: [c.tx] },
+    },
+  };
+  const calls = [];
+  const client = {
+    request: async ({ request }) => {
+      calls.push(request.method);
+      const { gas, ...tx } = request.params[0];
+      return k.signTransaction({ ...tx, gasLimit: gas, value: 2n });
+    },
+  };
+  await assert.rejects(
+    sign(client, session, c, k.address, "transaction", op),
+    (error) => {
+      assert.deepEqual(error.report.diffs, [
+        { field: "value", expected: "1", actual: "2" },
+      ]);
+      assert.equal(error.report.address, true);
+      assert.equal(error.report.valid, true);
+      return true;
+    },
+  );
+  assert.deepEqual(calls, ["eth_signTransaction"]);
 });

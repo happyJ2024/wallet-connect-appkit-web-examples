@@ -1,11 +1,25 @@
+import { operation, compare, signer, detached } from "./verification.js";
 import { TronWeb, Trx, utils } from "tronweb";
 import { check } from "./chains.js";
 export function message(from, text) {
-  return {
-    params: { address: from, message: text },
-    verify: async (r) =>
-      (await Trx.verifyMessageV2(text, r.signature ?? r.result ?? r)) === from,
-  };
+  return operation({ address: from, message: text }, from, async (out, r) => {
+    signer(out, await Trx.verifyMessageV2(text, r.signature ?? r.result ?? r));
+    out.valid = true;
+    detached(out);
+  });
+}
+function fields(tx) {
+  const fields = structuredClone(tx.raw_data);
+  for (const contract of fields.contract) {
+    const call = contract.parameter?.value?.data;
+    if (/^a9059cbb[0-9a-f]{128}$/i.test(call)) {
+      contract.transfer = {
+        recipient: TronWeb.address.fromHex("41" + call.slice(32, 72)),
+        amount: BigInt("0x" + call.slice(72)).toString(),
+      };
+    }
+  }
+  return fields;
 }
 export async function transaction(
   from,
@@ -37,28 +51,44 @@ export async function transaction(
   }
   check(tx && utils.transaction.txCheck(tx), "交易数据校验失败");
   const id = tx.txID;
-  return {
-    params: {
-      address: from,
-      transaction: version === "v1" ? tx : { transaction: tx },
-    },
-    verify: (r) => {
+  const original = fields(tx);
+  return operation(
+    { address: from, transaction: version === "v1" ? tx : { transaction: tx } },
+    from,
+    (out, r) => {
       const signed = r.result ?? r;
       const data = signed.transaction ?? signed;
-      if (
-        data.raw_data &&
-        (!utils.transaction.txCheck(data) || data.txID !== id)
-      )
-        return false;
+      let digest = id;
+      if (data.raw_data) {
+        compare(out, original, fields(data));
+        const pb = utils.transaction.txJsonToPb(data);
+        digest = utils.transaction.txPbToTxID(pb).replace(/^0x/, "");
+        compare(
+          out,
+          digest,
+          data.txID?.replace(/^0x/, "").toLowerCase(),
+          "txID（按 raw_data 计算）",
+        );
+        compare(
+          out,
+          utils.transaction.txPbToRawDataHex(pb).toLowerCase(),
+          data.raw_data_hex?.toLowerCase(),
+          "raw_data_hex（按 raw_data 计算）",
+        );
+        if (out.parameters && id !== digest) compare(out, id, digest, "txID");
+      } else if (data.txID) compare(out, id, data.txID, "txID");
       const sig = data.signature ?? data;
-      if (Array.isArray(sig) && sig.length !== 1) return false;
-      return (
+      check(!Array.isArray(sig) || sig.length === 1, "需要单个 TRON 签名");
+      signer(
+        out,
         TronWeb.address.fromHex(
-          utils.crypto.ecRecover(id, Array.isArray(sig) ? sig[0] : sig),
-        ) === from
+          utils.crypto.ecRecover(digest, transactionSignature(r)),
+        ),
       );
+      out.valid = true;
+      if (!data.raw_data) detached(out);
     },
-  };
+  );
 }
 
 export function transactionSignature(r) {

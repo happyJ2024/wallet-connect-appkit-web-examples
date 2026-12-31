@@ -1,3 +1,4 @@
+import { matches } from "./verification.js";
 export const chains = [
   [
     "BSC",
@@ -170,8 +171,11 @@ export async function sign(
     request: { method, params: operation.params },
   });
   onReceived?.(result);
-  check(await operation.verify(result));
-  return result;
+
+  const report = await operation.analyze(result);
+  if (!matches(report))
+    throw Object.assign(new Error("未通过全部检查"), { report });
+  return report;
 }
 
 // Preserve the original RPC response even when decoding or verification fails.

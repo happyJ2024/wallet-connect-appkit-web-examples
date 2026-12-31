@@ -1,12 +1,15 @@
+import { operation, compare, signer, detached } from "./verification.js";
 import * as ecc from "@bitcoinerlab/secp256k1";
 import {
   initEccLib,
+  payments,
+  script as btcScript,
   networks,
   address,
   Psbt,
   Transaction,
 } from "bitcoinjs-lib";
-import { Verifier } from "bip322-js";
+import { Verifier, BIP137 } from "bip322-js";
 import { secp256k1 } from "@noble/curves/secp256k1";
 import { Buffer } from "buffer";
 import { check, amount } from "./chains.js";
@@ -23,39 +26,70 @@ export function message(from, text, protocol = "bip322") {
     protocol === "bip322" || (!tap && protocol === "ecdsa"),
     "BIP-137 不适用于 Taproot",
   );
-  return {
-    params: { account: from, address: from, message: text, protocol },
-    verify: (r) => {
-      if (
-        (r.address && r.address !== from) ||
-        (r.protocol && r.protocol.toLowerCase() !== protocol)
-      )
-        return false;
+  return operation(
+    { account: from, address: from, message: text, protocol },
+    from,
+    (out, r) => {
+      if (r.address) compare(out, from, r.address, "address");
+      if (r.protocol)
+        compare(out, protocol, r.protocol.toLowerCase(), "protocol");
       const value = r.signature ?? r;
       const sig =
         protocol === "bip322" && value.startsWith("smp")
           ? value.slice(3)
           : value;
       const raw = Buffer.from(sig, "base64");
-      if (raw.toString("base64") !== sig) return false;
+      if (raw.toString("base64") !== sig)
+        throw Error("Bitcoin 消息签名格式与所选协议不一致");
       if (protocol === "ecdsa") {
-        if (raw.length !== 65 || raw[0] < 39 || raw[0] > 42) return false;
+        if (raw.length !== 65 || raw[0] < 39 || raw[0] > 42)
+          throw Error("Bitcoin 消息签名格式与所选协议不一致");
       } else if (tap) {
         if (
           raw[0] !== 1 ||
           raw.length !== raw[1] + 2 ||
           !(raw[1] === 64 || (raw[1] === 65 && raw.at(-1) === 1))
         )
-          return false;
+          throw Error("Bitcoin 消息签名格式与所选协议不一致");
       } else if (
         raw[0] !== 2 ||
         raw.length !== raw[1] + 36 ||
         raw[raw[1] + 1] !== 1 ||
         raw[raw[1] + 2] !== 33
       )
-        return false;
-      return Verifier.verifySignature(from, text, sig, true);
+        throw Error("Bitcoin 消息签名格式与所选协议不一致");
+      let actual = from;
+      if (!tap) {
+        const pubkey =
+          protocol === "ecdsa"
+            ? Buffer.from(BIP137.derivePubKey(text, sig))
+            : raw.subarray(-33);
+        actual = payments.p2wpkh({ pubkey, network }).address;
+      }
+      out.valid = Verifier.verifySignature(actual, text, sig, true);
+      if (out.valid) signer(out, actual);
+      detached(out);
     },
+  );
+}
+function fields(tx) {
+  return {
+    version: tx.version,
+    locktime: tx.locktime,
+    inputs: tx.ins.map((i) => ({
+      txid: Buffer.from(i.hash).reverse().toString("hex"),
+      vout: i.index,
+      sequence: i.sequence,
+    })),
+    outputs: tx.outs.map((o) => {
+      let destination;
+      try {
+        destination = address.fromOutputScript(o.script, network);
+      } catch {
+        destination = o.script.toString("hex");
+      }
+      return { address: destination, sat: o.value };
+    }),
   };
 }
 async function read(path) {
@@ -110,60 +144,83 @@ export async function transaction(from, { to, value, fee }, get = read) {
     broadcast: false,
     autoFinalize: false,
   };
-  return {
-    params,
-    verify: (r) => {
-      const signed = parsePsbt(r);
-      if (
-        !signed.data.globalMap.unsignedTx
-          .toBuffer()
-          .equals(psbt.data.globalMap.unsignedTx.toBuffer())
-      )
-        return false;
-      const input = signed.data.inputs[0];
-      if (
-        input.witnessUtxo &&
-        (!input.witnessUtxo.script.equals(script) ||
-          input.witnessUtxo.value !== u.value)
-      )
-        return false;
-      if (tap) {
-        const sig = input.tapKeySig;
-        if (
-          !sig ||
-          !(
-            sig.length === 64 ||
-            (sig.length === 65 && sig[64] === Transaction.SIGHASH_ALL)
-          )
-        )
-          return false;
-        const tx = Transaction.fromBuffer(
-          psbt.data.globalMap.unsignedTx.toBuffer(),
-        );
-        const digest = tx.hashForWitnessV1(
-          0,
-          [script],
-          [output.value],
-          sig[64] ?? Transaction.SIGHASH_DEFAULT,
-        );
-        return ecc.verifySchnorr(
-          digest,
-          script.subarray(2),
-          sig.subarray(0, 64),
-        );
-      }
-      const partialSig = input.partialSig;
-      if (
-        partialSig?.length !== 1 ||
-        partialSig[0].signature.at(-1) !== Transaction.SIGHASH_ALL
-      )
-        return false;
-      const original = psbt.clone().updateInput(0, { partialSig });
-      return original.validateSignaturesOfAllInputs((pk, hash, sig) =>
-        secp256k1.verify(sig, hash, pk),
+  const expected = Transaction.fromBuffer(
+    psbt.data.globalMap.unsignedTx.toBuffer(),
+  );
+  return operation(params, from, (out, r) => {
+    const signed = parsePsbt(r);
+    const tx = Transaction.fromBuffer(
+      signed.data.globalMap.unsignedTx.toBuffer(),
+    );
+    compare(out, fields(expected), fields(tx));
+    if (out.parameters && !expected.toBuffer().equals(tx.toBuffer()))
+      compare(out, expected.toHex(), tx.toHex(), "unsignedTx");
+    const input = signed.data.inputs[0];
+    if (
+      !input ||
+      tx.ins.length !== 1 ||
+      !tx.ins[0].hash.equals(expected.ins[0].hash) ||
+      tx.ins[0].index !== u.vout
+    ) {
+      out.note = "输入已变更，缺少可信的前序输出，无法验证签名。";
+      return;
+    }
+    if (input.witnessUtxo) {
+      compare(out, output.value, input.witnessUtxo.value, "witnessUtxo.sat");
+      compare(
+        out,
+        script.toString("hex"),
+        input.witnessUtxo.script.toString("hex"),
+        "witnessUtxo.script",
       );
-    },
-  };
+    }
+    const feeOf = (t) => output.value - t.outs.reduce((n, o) => n + o.value, 0);
+    compare(out, feeOf(expected), feeOf(tx), "fee (sat)");
+    if (input.sighashType != null && !(tap && input.sighashType === 0))
+      compare(out, 1, input.sighashType, "sighashType");
+    if (tap) {
+      const sig = input.tapKeySig;
+      check(
+        sig && (sig.length === 64 || sig.length === 65),
+        "未收到有效格式的 Taproot 密钥路径签名",
+      );
+      const type = sig[64] ?? 0;
+      if (sig.length === 65 && type !== 1) {
+        compare(out, "DEFAULT / ALL", type, "signature.sighash");
+        out.note = "仅验证 DEFAULT 或 ALL";
+        return;
+      }
+      const digest = tx.hashForWitnessV1(0, [script], [output.value], type);
+      out.valid = ecc.verifySchnorr(
+        digest,
+        script.subarray(2),
+        sig.subarray(0, 64),
+      );
+      if (out.valid) signer(out, from);
+    } else {
+      check(input.partialSig?.length === 1, "需要单个 SegWit partialSig");
+      const partial = input.partialSig[0];
+      const { signature, hashType } = btcScript.signature.decode(
+        partial.signature,
+      );
+      if (hashType !== 1) {
+        compare(out, 1, hashType, "signature.sighash");
+        out.note = "仅验证 SIGHASH_ALL";
+        return;
+      }
+      const scriptCode = payments.p2pkh({
+        hash: script.subarray(2),
+        network,
+      }).output;
+      const digest = tx.hashForWitnessV0(0, scriptCode, output.value, hashType);
+      out.valid = secp256k1.verify(signature, digest, partial.pubkey);
+      if (out.valid)
+        signer(
+          out,
+          payments.p2wpkh({ pubkey: partial.pubkey, network }).address,
+        );
+    }
+  });
 }
 
 function parsePsbt(r) {
