@@ -180,9 +180,7 @@ test("TRON · message and signed transfer", async () => {
 });
 for (const tap of [false, true])
   test(
-    tap
-      ? "Taproot · BIP-322 and Schnorr"
-      : "SegWit · BIP-137, BIP-322 and ECDSA",
+    tap ? "Taproot · Schnorr PSBT only" : "SegWit · ECDSA messages and PSBT",
     async () => {
       const key = randomBytes(32),
         pubkey = Buffer.from(ecc.pointFromScalar(key)),
@@ -192,19 +190,30 @@ for (const tap of [false, true])
         ? payments.p2tr({ internalPubkey, network })
         : payments.p2wpkh({ pubkey, network });
       const sig = Signer.sign(wif.encode(239, key, true), from, text);
-      await verify(btc.message(from, text), sig, btc.message(from, "bad"));
-      assert.equal(await btc.message(from, text).verify("smp" + sig), true);
-      if (!tap) {
-        const legacy = BitcoinMessage.sign(text, key, true, {
-          segwitType: "p2wpkh",
-        }).toString("base64");
-        await verify(
-          btc.message(from, text, "ecdsa"),
-          legacy,
-          btc.message(from, text),
+      assert.throws(() => btc.message(from, text, "bip322"));
+      if (tap) {
+        assert.throws(() => btc.message(from, text));
+        assert.throws(() => btc.message(from, text, "ecdsa"));
+      } else {
+        const op = btc.message(from, text);
+        assert.equal(op.params.protocol, "ecdsa");
+        for (const options of [undefined, { segwitType: "p2wpkh" }]) {
+          const raw = BitcoinMessage.sign(text, key, true, options);
+          await verify(op, raw.toString("base64"), btc.message(from, "bad"));
+          const response = { address: from, signature: raw.toString("hex") };
+          assert.equal(await op.verify(response), true);
+          assert.equal(
+            await op.verify({ ...response, protocol: "bip322" }),
+            false,
+          );
+          assert.equal(await op.verify({ ...response, address: "bad" }), false);
+        }
+        assert.equal(await op.verify(sig), false);
+        assert.equal(await op.verify("smp" + sig), false);
+        assert.throws(() =>
+          btc.message(payments.p2pkh({ pubkey, network }).address, text),
         );
-        assert.equal(await btc.message(from, text, "ecdsa").verify(sig), false);
-      } else assert.throws(() => btc.message(from, text, "ecdsa"));
+      }
       const prev = new Transaction();
       prev.addInput(randomBytes(32), 0);
       prev.addOutput(output, 4000);

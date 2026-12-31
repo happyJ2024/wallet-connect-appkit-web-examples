@@ -290,7 +290,6 @@ function Lab({ session, c, busy, setBusy, connect }) {
   const [extra, more] = useState([]),
     [lookup, info] = useState("");
   const base = approved(session, c);
-  const [protocol, setProtocol] = useState("bip322");
   const [mode, modeSet] = useState(
     base[0]?.address.startsWith("tb1p") ? "p" : "q",
   );
@@ -327,7 +326,9 @@ function Lab({ session, c, busy, setBusy, connect }) {
   });
   const [result, show] = useState(null),
     [request, preview] = useState(null);
-  const { kind, text, to, asset, fee } = form,
+  const taproot = btc && mode === "p";
+  const kind = taproot ? "transaction" : form.kind;
+  const { text, to, asset, fee } = form,
     tx = kind === "transaction",
     custom = asset !== "native";
   const selected = assetFor(c, asset);
@@ -378,7 +379,7 @@ function Lab({ session, c, busy, setBusy, connect }) {
             fee,
             version: session.sessionProperties?.tron_method_version,
           })
-        : api.message(address, text, ...(btc ? [protocol] : []));
+        : api.message(address, text);
       preview(op.params);
       show({ state: "pending", msg: "请在钱包中确认签名…" });
       const report = await sign(
@@ -431,7 +432,6 @@ function Lab({ session, c, busy, setBusy, connect }) {
                   value={mode}
                   onChange={(e) => {
                     modeSet(e.target.value);
-                    setProtocol("bip322");
                     change("account", 0);
                   }}
                 >
@@ -467,35 +467,22 @@ function Lab({ session, c, busy, setBusy, connect }) {
             </label>
           )}
           <div className="tabs">
-            {["message", "transaction"].map((k, i) => (
-              <button
-                key={k}
-                className={kind === k ? "on" : ""}
-                onClick={() => change("kind", k)}
-              >
-                {i ? "交易签名" : "消息签名"}
-              </button>
-            ))}
+            {(taproot ? ["transaction"] : ["message", "transaction"]).map(
+              (k) => (
+                <button
+                  key={k}
+                  className={kind === k ? "on" : ""}
+                  onClick={() => change("kind", k)}
+                >
+                  {k === "transaction" ? "交易签名" : "消息签名"}
+                </button>
+              ),
+            )}
           </div>
-          {btc && !tx && (
-            <label>
-              消息签名协议
-              <select
-                value={protocol}
-                onChange={(e) => {
-                  setProtocol(e.target.value);
-                  show(null);
-                  preview(null);
-                }}
-              >
-                <option value="bip322">BIP-322 Simple</option>
-                <option value="ecdsa" disabled={mode === "p"}>
-                  传统消息签名 · BIP-137 (ECDSA)
-                </option>
-              </select>
-              {mode === "p" && <p>传统消息签名不适用于 Taproot。</p>}
-            </label>
+          {taproot && (
+            <p>Taproot 仅支持交易签名。签消息请切换至 SegWit · P2WPKH。</p>
           )}
+          {btc && !tx && <p>仅支持 SegWit · P2WPKH 的传统 ECDSA 消息签名。</p>}
           {!tx ? (
             <label>
               消息内容{" "}
@@ -612,9 +599,7 @@ function Lab({ session, c, busy, setBusy, connect }) {
                   ? mode === "q"
                     ? "PSBT · ECDSA · SIGHASH_ALL"
                     : "PSBT · Schnorr · DEFAULT / ALL"
-                  : protocol === "ecdsa"
-                    ? "BIP-137 · Bitcoin Signed Message"
-                    : "BIP-322 Simple · " + (mode === "p" ? "Schnorr" : "ECDSA")
+                  : c.encoding
                 : tx
                   ? c.format
                   : c.encoding}

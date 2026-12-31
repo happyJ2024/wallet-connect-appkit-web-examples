@@ -22,58 +22,35 @@ import { Buffer } from "buffer";
 import { check, amount } from "./chains.js";
 initEccLib(ecc);
 const network = networks.testnet;
-export function message(from, text, protocol = "bip322") {
+export function message(from, text, protocol = "ecdsa") {
   const script = address.toOutputScript(from, network);
-  const tap = script.length === 34 && script[0] === 81;
   check(
-    tap || (script.length === 22 && script[0] === 0),
-    "仅支持 P2WPKH 和 P2TR",
-  );
-  check(
-    protocol === "bip322" || (!tap && protocol === "ecdsa"),
-    "BIP-137 不适用于 Taproot",
+    script.length === 22 && script[0] === 0 && protocol === "ecdsa",
+    "Bitcoin 消息仅支持 SegWit P2WPKH 的传统 ECDSA 签名",
   );
   return operation(
     { account: from, address: from, message: text, protocol },
     from,
     (out, r) => {
       if (r.address) compare(out, from, r.address, "address");
-      if (r.protocol)
-        compare(out, protocol, r.protocol.toLowerCase(), "protocol");
+      if (r.protocol !== undefined)
+        compare(out, protocol, String(r.protocol).toLowerCase(), "protocol");
       const value = r.signature ?? r;
-      const sig =
-        protocol === "bip322" && value.startsWith("smp")
-          ? value.slice(3)
-          : value;
-      const raw = Buffer.from(sig, "base64");
-      if (raw.toString("base64") !== sig)
-        throw Error("Bitcoin 消息签名格式与所选协议不一致");
-      if (protocol === "ecdsa") {
-        if (raw.length !== 65 || raw[0] < 39 || raw[0] > 42)
-          throw Error("Bitcoin 消息签名格式与所选协议不一致");
-      } else if (tap) {
-        if (
-          raw[0] !== 1 ||
-          raw.length !== raw[1] + 2 ||
-          !(raw[1] === 64 || (raw[1] === 65 && raw.at(-1) === 1))
-        )
-          throw Error("Bitcoin 消息签名格式与所选协议不一致");
-      } else if (
-        raw[0] !== 2 ||
-        raw.length !== raw[1] + 36 ||
-        raw[raw[1] + 1] !== 1 ||
-        raw[raw[1] + 2] !== 33
+      const hex = typeof value === "string" && /^[0-9a-f]{130}$/i.test(value);
+      const raw = Buffer.from(value, hex ? "hex" : "base64");
+      const header = raw[0];
+      if (
+        (!hex && raw.toString("base64") !== value) ||
+        raw.length !== 65 ||
+        !((header >= 31 && header <= 34) || (header >= 39 && header <= 42))
       )
-        throw Error("Bitcoin 消息签名格式与所选协议不一致");
-      let actual = from;
-      if (!tap) {
-        const pubkey =
-          protocol === "ecdsa"
-            ? Buffer.from(BIP137.derivePubKey(text, sig))
-            : raw.subarray(-33);
-        actual = payments.p2wpkh({ pubkey, network }).address;
-      }
-      out.valid = Verifier.verifySignature(actual, text, sig, true);
+        throw Error("需要 SegWit 压缩公钥的 65 字节传统 ECDSA 签名");
+      // Preserve the recovery ID. Verify both compressed formats against P2WPKH.
+      if (header <= 34) raw[0] += 8;
+      const compact = raw.toString("base64");
+      const pubkey = Buffer.from(BIP137.derivePubKey(text, compact));
+      const actual = payments.p2wpkh({ pubkey, network }).address;
+      out.valid = Verifier.verifySignature(actual, text, compact, true);
       if (out.valid) signer(out, actual);
       detached(out);
     },

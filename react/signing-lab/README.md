@@ -21,7 +21,7 @@ Nginx 只发布 dist。钱包连接使用 WalletConnect Sign Client。扫码或�
 
 预设资产按币种输入十进制数量，默认值为一个最小单位。签名前核对页面显示的整数。自定义代币直接输入最小单位正整数。测试验签不保证交易可上链。RPC 可能需要余额或真实的链上对象。每次切换链、账户、消息或交易字段后重新签名。
 
-Bitcoin 消息支持 [BIP-322 Simple](https://bips.dev/322/) 和原生 SegWit 的 [BIP-137](https://bips.dev/137/) 紧凑签名。Taproot 使用 BIP-322。交易签名对原始 PSBT 的输入和输出进行核对。P2WPKH 验证 ECDSA，P2TR 仅验证密钥路径 Schnorr。钱包需返回 partialSig 或 tapKeySig。默认 1 sat 低于常规转账粉尘阈值。
+Bitcoin 消息仅支持原生 SegWit P2WPKH 的传统 ECDSA 签名。支持 Hex 和 Base64 编码，接受压缩公钥签名头 31–34 和 P2WPKH 签名头 39–42，均按恢复公钥核对 P2WPKH 地址。交易签名对原始 PSBT 的输入和输出进行核对。P2WPKH 验证 ECDSA，P2TR 仅验证密钥路径 Schnorr。钱包需返回 partialSig 或 tapKeySig。默认 1 sat 低于常规转账粉尘阈值。
 
 ## 如何核对验签结果
 

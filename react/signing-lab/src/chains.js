@@ -23,7 +23,7 @@ export const chains = [
     null,
     "signMessage",
     "signPsbt",
-    "BIP-322 Simple · UTF-8",
+    "Bitcoin Signed Message · ECDSA",
     "PSBT · P2WPKH / P2TR · 本地 finalize",
     "",
     "sat",
