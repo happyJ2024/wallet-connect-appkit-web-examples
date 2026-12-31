@@ -60,3 +60,10 @@ export async function transaction(
     },
   };
 }
+
+export function transactionSignature(r) {
+  const signed = r.result ?? r;
+  const data = signed.transaction ?? signed;
+  const sig = data.signature ?? data;
+  return Array.isArray(sig) ? sig[0] : sig;
+}

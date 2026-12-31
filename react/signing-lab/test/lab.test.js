@@ -47,9 +47,11 @@ test("BSC · message, native and BEP-20", async () => {
   for (const token of ["", presets.BSC.contractAddress]) {
     const op = await evm.transaction(from, { to, value: 1n, token }, rpc);
     const { gas, ...args } = op.params[0];
+    const signed = await k.signTransaction({ ...args, gasLimit: gas });
+    assert.match(evm.transactionSignature(signed), /^0x[0-9a-f]{130}$/);
     await verify(
       op,
-      await k.signTransaction({ ...args, gasLimit: gas }),
+      signed,
       await evm.transaction(from, { to, value: 2n, token }, rpc),
     );
   }
@@ -71,6 +73,12 @@ test("Solana · message and transaction", async () => {
   const op = await sol.transaction(from, { to, value: 1n }, rpc);
   const tx = SolTx.from(Buffer.from(op.params.transaction, "base64"));
   tx.sign(k);
+  assert.equal(
+    sol.transactionSignature({
+      transaction: tx.serialize().toString("base64"),
+    }),
+    bs58.encode(tx.signature),
+  );
   await verify(
     op,
     { transaction: tx.serialize().toString("base64") },
@@ -219,7 +227,12 @@ for (const tap of [false, true])
         });
       await verify(op, { psbt: signed.toBase64() }, await build(2n));
       const input = signed.data.inputs[0];
-      (tap ? input.tapKeySig : input.partialSig[0].signature)[10] ^= 1;
+      const bytes = tap ? input.tapKeySig : input.partialSig[0].signature;
+      assert.equal(
+        btc.transactionSignature({ psbt: signed.toBase64() }),
+        bytes.toString("hex"),
+      );
+      bytes[10] ^= 1;
       assert.notEqual(
         await Promise.resolve()
           .then(() => op.verify({ psbt: signed.toBase64() }))
@@ -282,6 +295,12 @@ test("SPL Token · verify the mint and the exact amount", async () => {
   const op = await build(1n);
   const tx = SolTx.from(Buffer.from(op.params.transaction, "base64"));
   tx.sign(k);
+  assert.equal(
+    sol.transactionSignature({
+      transaction: tx.serialize().toString("base64"),
+    }),
+    bs58.encode(tx.signature),
+  );
   await verify(
     op,
     { transaction: tx.serialize().toString("base64") },
@@ -463,6 +482,12 @@ test("PYUSD · Token-2022 program and associated accounts", async () => {
     ),
   );
   tx.sign(k);
+  assert.equal(
+    sol.transactionSignature({
+      transaction: tx.serialize().toString("base64"),
+    }),
+    bs58.encode(tx.signature),
+  );
   await verify(
     op,
     { transaction: tx.serialize().toString("base64") },
@@ -526,4 +551,43 @@ test("One proposal covers all five networks and routes changes through a single 
   old.namespaces.eip155.events = [];
   assert.equal(await notifyChain(client, old, chains[0]), false);
   assert.equal(events.length, 6);
+});
+
+import { signatureView } from "../src/chains.js";
+test("Keep rejected signatures and the raw response separate from the verdict", async () => {
+  const c = chains[0],
+    session = {
+      topic: "t",
+      namespaces: { eip155: { accounts: ["eip155:97:a"], methods: [c.msg] } },
+    };
+  let received;
+  const raw = { signature: "invalid" };
+  await assert.rejects(
+    sign(
+      { request: async () => raw },
+      session,
+      c,
+      "a",
+      "message",
+      { verify: () => false },
+      [],
+      (data) => (received = signatureView(evm, "message", data)),
+    ),
+  );
+  assert.equal(received.signature, "invalid");
+  assert.deepEqual(JSON.parse(received.raw), raw);
+  assert.deepEqual(signatureView(evm, "transaction", "not-a-transaction"), {
+    raw: "not-a-transaction",
+    signature: undefined,
+  });
+  assert.equal(
+    signatureView(tron, "transaction", { result: { signature: ["abc"] } })
+      .signature,
+    "abc",
+  );
+  assert.equal(
+    signatureView(sui, "transaction", { signature: "def", bytes: "ghi" })
+      .signature,
+    "def",
+  );
 });

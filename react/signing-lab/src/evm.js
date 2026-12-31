@@ -70,3 +70,9 @@ export async function transaction(
     },
   };
 }
+
+// Ethers normalizes the recovery byte to 27 or 28. Keep the wire transaction separately.
+export function transactionSignature(r) {
+  return Transaction.from(typeof r === "string" ? r : r.raw).signature
+    ?.serialized;
+}

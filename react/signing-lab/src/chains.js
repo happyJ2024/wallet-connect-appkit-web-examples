@@ -152,6 +152,7 @@ export async function sign(
   kind,
   operation,
   extra = [],
+  onReceived,
 ) {
   const method = kind === "message" ? c.msg : c.tx;
   check(
@@ -168,6 +169,22 @@ export async function sign(
     chainId: c.id,
     request: { method, params: operation.params },
   });
+  onReceived?.(result);
   check(await operation.verify(result));
   return result;
+}
+
+// Preserve the original RPC response even when decoding or verification fails.
+export function signatureView(api, kind, data) {
+  const raw = typeof data === "string" ? data : JSON.stringify(data, null, 2);
+  let value;
+  try {
+    value =
+      kind === "transaction" && api.transactionSignature
+        ? api.transactionSignature(data)
+        : (data?.signature ?? data?.result ?? data);
+  } catch {
+    // The raw wallet response is still available for inspection.
+  }
+  return { raw, signature: typeof value === "string" ? value : undefined };
 }

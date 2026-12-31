@@ -103,3 +103,9 @@ export async function transaction(
     },
   };
 }
+
+export function transactionSignature(r) {
+  if (!r.transaction) return r.signature ?? r;
+  const tx = Transaction.from(Buffer.from(r.transaction, "base64"));
+  return tx.signature && bs58.encode(tx.signature);
+}

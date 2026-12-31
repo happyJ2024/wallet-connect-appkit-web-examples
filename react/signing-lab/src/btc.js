@@ -113,11 +113,7 @@ export async function transaction(from, { to, value, fee }, get = read) {
   return {
     params,
     verify: (r) => {
-      const raw = r.psbt ?? r;
-      const signed = Psbt.fromBuffer(
-        Buffer.from(raw, raw.startsWith("70736274") ? "hex" : "base64"),
-        { network },
-      );
+      const signed = parsePsbt(r);
       if (
         !signed.data.globalMap.unsignedTx
           .toBuffer()
@@ -168,4 +164,17 @@ export async function transaction(from, { to, value, fee }, get = read) {
       );
     },
   };
+}
+
+function parsePsbt(r) {
+  const raw = r.psbt ?? r;
+  return Psbt.fromBuffer(
+    Buffer.from(raw, raw.startsWith("70736274") ? "hex" : "base64"),
+    { network },
+  );
+}
+export function transactionSignature(r) {
+  const input = parsePsbt(r).data.inputs[0];
+  const bytes = input.tapKeySig ?? input.partialSig?.[0]?.signature;
+  return bytes?.toString("hex");
 }

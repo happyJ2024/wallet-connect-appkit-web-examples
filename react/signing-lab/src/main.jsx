@@ -5,6 +5,7 @@ import {
   chains,
   bitcoinAccounts,
   approved,
+  signatureView,
   sign,
   amount,
   check,
@@ -356,6 +357,7 @@ function Lab({ session, c, busy, setBusy, connect }) {
   });
   async function run() {
     if (!session) return connect();
+    let received;
     setBusy(true);
     preview(null);
     show({ state: "pending", msg: "正在准备签名参数…" });
@@ -378,7 +380,7 @@ function Lab({ session, c, busy, setBusy, connect }) {
         : api.message(address, text, ...(btc ? [protocol] : []));
       preview(op.params);
       show({ state: "pending", msg: "请在钱包中确认签名…" });
-      const data = await sign(
+      await sign(
         await wallet(),
         session,
         c,
@@ -386,11 +388,16 @@ function Lab({ session, c, busy, setBusy, connect }) {
         kind,
         op,
         extra,
+        (data) => {
+          received = signatureView(api, kind, data);
+          show({ state: "pending", msg: "正在验签…", received });
+        },
       );
-      show({ state: "success", msg: "验签通过", data });
+      show({ state: "success", msg: "验签通过", received });
     } catch (e) {
       show({
         state: "fail",
+        received,
         msg: "未通过验证",
         detail: e.message || String(e),
       });
@@ -632,21 +639,71 @@ function Lab({ session, c, busy, setBusy, connect }) {
             <b>{result?.msg || "等待签名"}</b>
             <p>
               {result?.detail ||
-                (result?.data
+                (result?.state === "success"
                   ? "签名账户与请求内容一致。未广播。"
                   : "签名返回后自动验证。")}
             </p>
           </div>
-          {result?.data && (
-            <details>
-              <summary>查看已验证的返回值</summary>
-              <p>已签交易可能被他人广播，请勿分享。</p>
-              <pre>{JSON.stringify(result.data, null, 2)}</pre>
-            </details>
+          {result?.received && (
+            <ResponseView received={result.received} tx={tx} chain={c.name} />
           )}
         </article>
       </aside>
     </div>
+  );
+}
+function CopyValue({ value, title }) {
+  const [label, setLabel] = useState("复制");
+  return (
+    <div className="signature">
+      <div className="bar">
+        <b>{title}</b>
+        <button
+          onClick={async () => {
+            try {
+              await navigator.clipboard.writeText(value);
+              setLabel("已复制");
+            } catch {
+              setLabel("请手动复制");
+            }
+          }}
+        >
+          {label}
+        </button>
+      </div>
+      <pre dir="ltr">{value}</pre>
+    </div>
+  );
+}
+function ResponseView({ received, tx, chain }) {
+  const { raw, signature } = received;
+  const format = tx
+    ? {
+        BSC: "r + s + v · Hex（v 已标准化）",
+        Bitcoin: "PSBT 输入 0 · Hex",
+        Solana: "Base58",
+        TRON: "Hex",
+        Sui: "Base64",
+      }[chain]
+    : "";
+  return (
+    <>
+      {tx && <p className="warning">已签交易可能被他人广播，请勿分享。</p>}
+      {signature ? (
+        <CopyValue
+          title={format ? "签名 · " + format : "钱包返回的签名"}
+          value={signature}
+        />
+      ) : (
+        <p>未能提取签名，请核对原始返回值。</p>
+      )}
+      {raw !== signature && raw !== undefined && (
+        <details open={!signature}>
+          <summary>钱包原始返回值</summary>
+          <CopyValue title="原文" value={raw} />
+        </details>
+      )}
+    </>
   );
 }
 createRoot(document.getElementById("root")).render(<App />);

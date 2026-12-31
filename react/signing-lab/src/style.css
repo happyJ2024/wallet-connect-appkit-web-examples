@@ -425,3 +425,29 @@ nav button {
   font-size: 13px;
   overflow-wrap: anywhere;
 }
+.signature {
+  margin-top: 16px;
+  min-width: 0;
+  font-size: 14px;
+}
+.signature button {
+  color: var(--blue);
+  background: #edf3ff;
+  padding: 6px 10px;
+  flex: none;
+}
+.signature pre {
+  white-space: pre-wrap;
+  word-break: break-all;
+  user-select: all;
+  border: 1px solid var(--line);
+  background: #f7f9fc;
+  padding: 12px;
+  border-radius: 10px;
+  margin: 10px 0 0;
+}
+.warning {
+  color: #935016;
+  font-size: 13px;
+  margin-top: 14px;
+}
