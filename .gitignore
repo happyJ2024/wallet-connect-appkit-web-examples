@@ -44,3 +44,5 @@ package-lock.json
 pnpm-workspace.yaml
 # TypeScript build cache
 *.tsbuildinfo
+!react/signing-lab/pnpm-lock.yaml
+!react/signing-lab/pnpm-workspace.yaml
