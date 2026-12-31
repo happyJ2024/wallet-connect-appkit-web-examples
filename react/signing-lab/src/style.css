@@ -541,3 +541,15 @@ nav button {
   white-space: nowrap;
   font-size: 13px;
 }
+.btc-summary {
+  margin: 12px 0;
+  padding: 12px;
+  border-radius: 10px;
+  background: #ffffffb0;
+  font-size: 14px;
+}
+.btc-summary code {
+  font-size: 12px;
+  user-select: all;
+  overflow-wrap: anywhere;
+}

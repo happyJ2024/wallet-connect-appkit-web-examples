@@ -562,8 +562,9 @@ function Lab({ session, c, busy, setBusy, connect }) {
               )}
               {c.name === "Bitcoin" && (
                 <p>
-                  支持单笔 {mode === "q" ? "P2WPKH" : "P2TR Key Path"} 输入。1
-                  sat 仅用于验签，低于常规转账的粉尘阈值。
+                  支持单笔 {mode === "q" ? "P2WPKH" : "P2TR Key Path"}{" "}
+                  输入。验签后在浏览器本地 finalize，不广播。1 sat
+                  低于常规转账的粉尘阈值。
                 </p>
               )}
               {(c.name === "Bitcoin" || (c.name === "TRON" && custom)) && (
@@ -731,6 +732,17 @@ function BroadcastCheck({ chain, params, report }) {
           }
         </strong>
       </div>
+      {report.bitcoin && (
+        <div className="btc-summary">
+          <b>{report.bitcoin.mode} · 本地 finalize 已完成</b>
+          <p>
+            最终大小 {report.bitcoin.vsize} vB · 矿工费 {report.bitcoin.fee} sat
+            · {(report.bitcoin.fee / report.bitcoin.vsize).toFixed(2)} sat/vB
+          </p>
+          <small>本地计算的交易 ID（未广播）</small>
+          <code>{report.bitcoin.txid}</code>
+        </div>
+      )}
       {result?.reasons.map((reason, i) => (
         <p key={i}>{reason}</p>
       ))}

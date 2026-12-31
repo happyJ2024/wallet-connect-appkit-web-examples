@@ -24,7 +24,7 @@ export const chains = [
     "signMessage",
     "signPsbt",
     "BIP-322 Simple · UTF-8",
-    "PSBT · P2WPKH / P2TR · 不自动完成",
+    "PSBT · P2WPKH / P2TR · 本地 finalize",
     "",
     "sat",
     "#fa8f23",

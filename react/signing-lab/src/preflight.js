@@ -47,7 +47,11 @@ export async function preflight(chain, params, report, signal) {
     return blocked("钱包返回的交易与授权请求不符，请先核对参数差异。");
   try {
     const api = await chain.load();
-    return await api.preflight(params, report.diffs, signal);
+    return await api.preflight(
+      chain.name === "Bitcoin" ? report : params,
+      report.diffs,
+      signal,
+    );
   } catch (e) {
     return unknown("节点检查未完成：" + String(e.message || e).slice(0, 180));
   }

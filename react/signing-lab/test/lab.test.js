@@ -223,28 +223,83 @@ for (const tap of [false, true])
         btc.transaction(from, { to: from, value, fee: "300" }, read);
       const op = await build(1n);
       assert.equal(op.params.broadcast, false);
-      const verdict = await btc.preflight(op.params, [], null, async () => ({
-        spent: false,
-      }));
+      assert.equal(op.params.autoFinalize, false);
+      function signPsbt(op, all = false) {
+        const signed = Psbt.fromBase64(op.params.psbt, { network });
+        if (tap) {
+          const tweaked = ecc.privateAdd(
+            pubkey[0] === 3 ? ecc.privateNegate(key) : key,
+            crypto.taggedHash("TapTweak", internalPubkey),
+          );
+          signed.updateInput(0, { tapInternalKey: internalPubkey });
+          if (all) signed.updateInput(0, { sighashType: 1 });
+          signed.signInput(
+            0,
+            {
+              publicKey: Buffer.from(ecc.pointFromScalar(tweaked)),
+              signSchnorr: (h) => Buffer.from(ecc.signSchnorr(h, tweaked)),
+            },
+            all ? [1] : undefined,
+          );
+        } else
+          signed.signInput(0, {
+            publicKey: pubkey,
+            sign: (h) => Buffer.from(ecc.sign(h, key)),
+          });
+        return signed;
+      }
+      const signed = signPsbt(op);
+      const readState =
+        (spent = false, confirmed = true, minimumFee = 1) =>
+        async (url, body) => {
+          assert.equal(body, null);
+          assert(
+            [
+              "tx/" + prev.getId() + "/outspend/0",
+              "tx/" + prev.getId() + "/status",
+              "v1/fees/recommended",
+            ].some(
+              (path) => url === "https://mempool.space/testnet/api/" + path,
+            ),
+          );
+          return { spent, confirmed, minimumFee };
+        };
+      const dust = await op.analyze({ psbt: signed.toBase64() });
+      assert(dust.bitcoin, dust.finalizeError);
+      const verdict = await btc.preflight(dust, [], null, readState());
       assert.equal(verdict.status, "blocked");
       assert(verdict.reasons.some((r) => r.includes("粉尘")));
-      assert.equal(op.params.autoFinalize, false);
-      const signed = Psbt.fromBase64(op.params.psbt, { network });
-      if (tap) {
-        const tweaked = ecc.privateAdd(
-          pubkey[0] === 3 ? ecc.privateNegate(key) : key,
-          crypto.taggedHash("TapTweak", internalPubkey),
+      const standard = await build(1000n);
+      const request = standard.params.psbt;
+      for (const all of tap ? [false, true] : [false]) {
+        const response = signPsbt(standard, all);
+        const raw = response.toBase64();
+        const result = await standard.analyze({
+          psbt: all ? response.toHex() : raw,
+        });
+        assert(result.bitcoin, result.finalizeError);
+        const final = response.clone().finalizeAllInputs().extractTransaction();
+        assert.equal(result.bitcoin.txid, final.getId());
+        assert.equal(result.bitcoin.vsize, final.virtualSize());
+        assert.equal(result.bitcoin.witnessItems, tap ? 1 : 2);
+        assert.equal(result.bitcoin.fee, 300);
+        assert.equal(standard.params.psbt, request);
+        assert(!JSON.stringify(result).includes(raw));
+        const inspect = async (read) =>
+          (await btc.preflight(result, [], null, read)).status;
+        assert.equal(await inspect(readState()), "ready");
+        assert.equal(await inspect(readState(true)), "blocked");
+        assert.equal(await inspect(readState(false, false)), "blocked");
+        assert.equal(await inspect(readState(false, true, 50)), "unknown");
+        assert.equal(
+          await inspect(async () => {
+            throw Error("offline");
+          }),
+          "unknown",
         );
-        signed.updateInput(0, { tapInternalKey: internalPubkey });
-        signed.signInput(0, {
-          publicKey: Buffer.from(ecc.pointFromScalar(tweaked)),
-          signSchnorr: (h) => Buffer.from(ecc.signSchnorr(h, tweaked)),
-        });
-      } else
-        signed.signInput(0, {
-          publicKey: pubkey,
-          sign: (h) => Buffer.from(ecc.sign(h, key)),
-        });
+      }
+      const mismatch = await standard.analyze({ psbt: signed.toBase64() });
+      assert.equal(mismatch.bitcoin, undefined);
       await verify(op, { psbt: signed.toBase64() }, await build(2n));
       const input = signed.data.inputs[0];
       const bytes = tap ? input.tapKeySig : input.partialSig[0].signature;
@@ -256,6 +311,7 @@ for (const tap of [false, true])
       const corrupted = await op.analyze({ psbt: signed.toBase64() });
       assert.equal(corrupted.parameters, true);
       assert.equal(corrupted.valid, false);
+      assert.equal(corrupted.bitcoin, undefined);
       assert.notEqual(
         await Promise.resolve()
           .then(() => op.verify({ psbt: signed.toBase64() }))

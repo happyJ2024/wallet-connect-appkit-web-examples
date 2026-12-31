@@ -1,5 +1,11 @@
-import { blocked, readJson } from "./preflight.js";
-import { operation, compare, signer, detached } from "./verification.js";
+import { blocked, ready, unknown, readJson } from "./preflight.js";
+import {
+  operation,
+  compare,
+  signer,
+  detached,
+  matches,
+} from "./verification.js";
 import * as ecc from "@bitcoinerlab/secp256k1";
 import {
   initEccLib,
@@ -191,6 +197,8 @@ export async function transaction(from, { to, value, fee }, get = read) {
         out.note = "仅验证 DEFAULT 或 ALL";
         return;
       }
+      if (input.sighashType != null)
+        compare(out, type, input.sighashType, "tapKeySig.sighashType");
       const digest = tx.hashForWitnessV1(0, [script], [output.value], type);
       out.valid = ecc.verifySchnorr(
         digest,
@@ -221,6 +229,13 @@ export async function transaction(from, { to, value, fee }, get = read) {
           payments.p2wpkh({ pubkey: partial.pubkey, network }).address,
         );
     }
+    if (matches(out)) {
+      try {
+        out.bitcoin = finalizeVerified(psbt, input, tap, expected);
+      } catch (e) {
+        out.finalizeError = e.message || String(e);
+      }
+    }
   });
 }
 
@@ -237,46 +252,99 @@ export function transactionSignature(r) {
   return bytes?.toString("hex");
 }
 
-export async function preflight(params, _diffs, signal, read = readJson) {
-  const psbt = parsePsbt(params);
-  const reasons = ["钱包返回的是未最终封装的 PSBT，不能直接广播。"];
-  for (const [i, o] of psbt.txOutputs.entries()) {
-    const dust =
-      o.script.length === 22
-        ? 294
-        : o.script.length === 34
-          ? 330
-          : o.script.length === 23
-            ? 540
-            : 546;
-    if (o.value < dust)
+// Copy only the verified signature. Never trust wallet-supplied final scripts or
+// previous outputs. Keep both the request and the wallet response unchanged.
+function finalizeVerified(original, input, tap, expected) {
+  const local = original.clone();
+  const stack = tap
+    ? [input.tapKeySig]
+    : [input.partialSig[0].signature, input.partialSig[0].pubkey];
+  if (tap) {
+    local.updateInput(0, { tapKeySig: input.tapKeySig });
+    local.finalizeTaprootInput(0);
+  } else {
+    local.updateInput(0, { partialSig: input.partialSig });
+    local.finalizeInput(0);
+  }
+  const tx = Transaction.fromBuffer(local.extractTransaction().toBuffer());
+  const witness = tx.ins[0].witness;
+  check(
+    tx.ins[0].script.length === 0 &&
+      witness.length === stack.length &&
+      stack.every((v, i) => v.equals(witness[i])),
+    "最终见证数据与已验证签名不一致",
+  );
+  check(tx.getId() === expected.getId(), "最终交易与原始请求不一致");
+  const fee = local.getFee();
+  const vsize = tx.virtualSize();
+  const prev = tx.ins[0];
+  // Retain only public transaction metadata, never the extracted witness or raw hex.
+  return {
+    mode: tap ? "Taproot" : "SegWit",
+    txid: tx.getId(),
+    vsize,
+    fee,
+    witnessItems: witness.length,
+    prevId: Buffer.from(prev.hash).reverse().toString("hex"),
+    index: prev.index,
+    outputs: tx.outs.map((o) => ({
+      sat: o.value,
+      dust:
+        o.script.length === 22
+          ? 294
+          : o.script.length === 34
+            ? 330
+            : o.script.length === 23
+              ? 540
+              : 546,
+    })),
+  };
+}
+
+export async function preflight(report, _diffs, signal, read = readJson) {
+  if (!matches(report)) return blocked("签名、账户或交易内容未通过核对。");
+  if (report.finalizeError)
+    return blocked("本地 finalize 失败：" + report.finalizeError);
+  const final = report.bitcoin;
+  if (!final) return unknown("没有可核验的本地最终交易。");
+  const { outputs, prevId, index, vsize, fee } = final;
+  const reasons = [];
+  for (const [i, { sat, dust }] of outputs.entries()) {
+    if (sat < dust)
       reasons.push(
         "输出 " +
           i +
           " 为 " +
-          o.value +
+          sat +
           " sat，低于常见粉尘阈值 " +
           dust +
           " sat。",
       );
   }
-  const input = psbt.txInputs[0];
-  try {
-    const id = Buffer.from(input.hash).reverse().toString("hex");
-    const state = await read(
-      "https://mempool.space/testnet/api/tx/" + id + "/outspend/" + input.index,
-      null,
-      signal,
+  if (fee <= 0) reasons.push("矿工费必须为正。");
+  const base = "https://mempool.space/testnet/api/";
+  const [state, confirmation, fees] = await Promise.allSettled([
+    read(base + "tx/" + prevId + "/outspend/" + index, null, signal),
+    read(base + "tx/" + prevId + "/status", null, signal),
+    read(base + "v1/fees/recommended", null, signal),
+  ]);
+  const spent = state.value?.spent,
+    confirmed = confirmation.value?.confirmed,
+    minimum = fees.value?.minimumFee;
+  if (spent === true) reasons.push("输入 UTXO 已花费。");
+  if (confirmed === false)
+    reasons.push("前序交易未确认，不满足本页面的已确认输入条件。");
+  if (reasons.length) return blocked(...reasons);
+  if (spent !== false || confirmed !== true)
+    return unknown("未能确认前序交易及 UTXO 的可用状态。");
+  if (!Number.isFinite(minimum) || minimum <= 0)
+    return unknown("无法查询测试网参考费率。");
+  if (fee < Math.ceil(vsize * minimum))
+    return unknown(
+      "手续费率低于测试网参考值 " + minimum + " sat/vB，无法确认节点会否接受。",
     );
-    reasons.push(
-      state.spent === true
-        ? "原 UTXO 已花费。"
-        : state.spent === false
-          ? "原 UTXO 尚未花费。"
-          : "无法确认 UTXO 状态。",
-    );
-  } catch {
-    reasons.push("未能查询 UTXO 状态。");
-  }
-  return blocked(...reasons);
+  return ready(
+    "输入已确认且未花费，输出达到常规粉尘阈值。",
+    "手续费率达到测试网参考值 " + minimum + " sat/vB。仅本地检查，未提交节点。",
+  );
 }
