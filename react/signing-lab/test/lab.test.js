@@ -469,3 +469,61 @@ test("PYUSD · Token-2022 program and associated accounts", async () => {
     await build(2n),
   );
 });
+
+import {
+  pair,
+  restoreSession,
+  notifyChain,
+  supportedChains,
+} from "../src/wallet.js";
+test("One proposal covers all five networks and routes changes through a single topic", async () => {
+  const { optionalNamespaces } = await pair({ connect: (params) => params });
+  assert.equal(Object.keys(optionalNamespaces).length, 5);
+  const session = {
+    topic: "shared",
+    expiry: Date.now() / 1000 + 1000,
+    namespaces: {},
+  };
+  for (const c of chains) {
+    const ns = c.id.split(":")[0],
+      n = optionalNamespaces[ns];
+    assert.deepEqual(n.chains, [c.id]);
+    assert.deepEqual(n.methods, [
+      c.msg,
+      c.tx,
+      ...(c.name === "Bitcoin" ? ["getAccountAddresses"] : []),
+    ]);
+    session.namespaces[ns] = { ...n, accounts: [c.id + ":account"] };
+  }
+  assert.equal(supportedChains(session).length, 5);
+  const events = [];
+  const client = { emit: (params) => events.push(params) };
+  for (const c of [...chains, chains[0]])
+    assert(await notifyChain(client, session, c));
+  assert.deepEqual(
+    events.map((x) => x.chainId),
+    [...chains, chains[0]].map((c) => c.id),
+  );
+  assert(
+    events.every(
+      (x) => x.topic === "shared" && x.event.name === "chainChanged",
+    ),
+  );
+  const old = {
+    ...session,
+    topic: "other",
+    namespaces: { eip155: session.namespaces.eip155 },
+  };
+  assert.equal(restoreSession([session, old], null), session);
+  assert.equal(restoreSession([session, old], "other"), old);
+  assert.equal(restoreSession([session, old], ""), undefined);
+  assert.equal(restoreSession([old], "shared"), undefined);
+  assert.equal(
+    restoreSession([{ ...session, expiry: 1 }], "shared"),
+    undefined,
+  );
+  assert.equal(await notifyChain(client, old, chains[1]), false);
+  old.namespaces.eip155.events = [];
+  assert.equal(await notifyChain(client, old, chains[0]), false);
+  assert.equal(events.length, 6);
+});

@@ -9,7 +9,13 @@ import {
   amount,
   check,
 } from "./chains";
-import { wallet, pair } from "./wallet";
+import {
+  wallet,
+  pair,
+  supportedChains,
+  restoreSession,
+  notifyChain,
+} from "./wallet";
 import "./style.css";
 import { assetFor, minimum, parseUnits, presets } from "./assets.js";
 
@@ -48,39 +54,75 @@ function Icon({ i }) {
     </span>
   );
 }
+const activeKey = "wtflab.activeSession";
 function App() {
   const [index, select] = useState(0),
-    [sessions, setSessions] = useState([]),
+    [session, setSession] = useState(),
     [qr, setQR] = useState(""),
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false);
   const seq = useRef(0),
     c = chains[index];
-  const session = sessions.find((s) => approved(s, c).length);
-  function refresh(client) {
-    setSessions(
-      client.session
-        .getAll()
-        .filter((s) => s.expiry > Date.now() / 1000)
-        .reverse(),
-    );
+  const available = supportedChains(session);
+  const granted = available.includes(c);
+  const active = useRef(localStorage.getItem(activeKey));
+  function remember(s) {
+    active.current = s?.topic ?? "";
+    localStorage.setItem(activeKey, active.current);
+    setSession(s);
   }
   useEffect(() => {
+    let disposed = false,
+      cleanup;
     wallet()
       .then((client) => {
-        refresh(client);
-        for (const e of ["session_update", "session_delete", "session_expire"])
-          client.on(e, () => setTimeout(() => refresh(client), 100));
+        if (disposed) return;
+        remember(restoreSession(client.session.getAll(), active.current));
+        const changed = ({ topic, params }) => {
+          if (active.current !== topic) return;
+          setSession((prev) =>
+            prev?.topic === topic
+              ? { ...prev, namespaces: params.namespaces }
+              : prev,
+          );
+        };
+        const removed = ({ topic }) => {
+          if (active.current === topic) remember(undefined);
+        };
+        client.on("session_update", changed);
+        client.on("session_delete", removed);
+        client.on("session_expire", removed);
+        cleanup = () => {
+          client.off("session_update", changed);
+          client.off("session_delete", removed);
+          client.off("session_expire", removed);
+        };
       })
       .catch((e) => setError(e.message));
+    return () => {
+      disposed = true;
+      cleanup?.();
+    };
   }, []);
+  useEffect(() => {
+    if (!granted) return;
+    let current = true;
+    wallet()
+      .then((client) => current && notifyChain(client, session, c))
+      .catch(() => {
+        if (current) setError("网络通知发送失败。签名请求仍会携带当前链 ID。");
+      });
+    return () => {
+      current = false;
+    };
+  }, [c, session, granted]);
   async function connect() {
     const ticket = ++seq.current;
     setError("");
     setQR("wait");
     try {
       const client = await wallet();
-      const { uri, approval } = await pair(client, c);
+      const { uri, approval } = await pair(client);
       if (seq.current === ticket) setQR(uri);
       const s = await approval();
       if (ticket !== seq.current) {
@@ -90,14 +132,15 @@ function App() {
         });
         return;
       }
-      if (!approved(s, c).length) {
+      if (!supportedChains(s).length) {
         await client.disconnect({
           topic: s.topic,
           reason: { code: 6000, message: "Unsupported network" },
         });
-        throw Error("钱包未返回此测试网账户，请检查钱包支持的网络。");
+        throw Error("钱包未授权任何支持的测试网账户。");
       }
-      refresh(client);
+      remember(s);
+      if (!approved(s, c).length) select(chains.indexOf(supportedChains(s)[0]));
     } catch (e) {
       if (ticket === seq.current) setError(e.message);
     } finally {
@@ -111,7 +154,7 @@ function App() {
         topic: session.topic,
         reason: { code: 6000, message: "Disconnected" },
       });
-      refresh(client);
+      remember(undefined);
     } catch (e) {
       setError(e.message);
     }
@@ -134,7 +177,7 @@ function App() {
             <h1>多链签名测试</h1>
           </div>
           <p>
-            选择测试网络，连接钱包后发起签名。
+            连接一次钱包，即可切换已授权的网络。
             <br />
             浏览器在本地核对签名账户与原始内容。
           </p>
@@ -166,6 +209,12 @@ function App() {
               </b>{" "}
               <span className="status">{session ? "已连接" : "未连接"}</span>
               <code>{c.id}</code>
+              {session && (
+                <p>
+                  {session.peer.metadata.name} · 已授权 {available.length}/
+                  {chains.length} 个网络
+                </p>
+              )}
             </div>
             <button
               disabled={busy}
@@ -177,10 +226,21 @@ function App() {
           </div>
           {error && <p role="alert">{error}</p>}
         </div>
-        <Lab
-          key={c.id + session?.topic + JSON.stringify(session?.namespaces)}
-          {...{ session, c, busy, setBusy, connect }}
-        />
+        {session && !granted ? (
+          <article>
+            <h2>
+              当前钱包未授权 {c.name} {c.net}
+            </h2>
+            <p>
+              已授权的网络可直接切换。旧版单链连接需要断开后重新扫码一次，在钱包中授权多个网络。
+            </p>
+          </article>
+        ) : (
+          <Lab
+            key={c.id + session?.topic + JSON.stringify(session?.namespaces)}
+            {...{ session, c, busy, setBusy, connect }}
+          />
+        )}
       </main>
       {qr && (
         <div className="shade">
@@ -194,10 +254,8 @@ function App() {
             >
               ×
             </button>
-            <h2>
-              连接 {c.name} {c.net}
-            </h2>
-            <p>使用支持 WalletConnect 的钱包扫码</p>
+            <h2>连接多链钱包</h2>
+            <p>扫码后一次授权所需的测试网络</p>
             {qr === "wait" ? (
               "正在创建连接…"
             ) : (
