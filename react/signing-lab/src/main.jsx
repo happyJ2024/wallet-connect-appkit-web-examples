@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from "react";
+import { preflight } from "./preflight.js";
 import { createRoot } from "react-dom/client";
 import { QRCodeSVG } from "qrcode.react";
 import {
@@ -393,7 +394,7 @@ function Lab({ session, c, busy, setBusy, connect }) {
           show({ state: "pending", msg: "正在验签…", received });
         },
       );
-      show({ state: "success", msg: "全部检查通过", received, report });
+      show({ state: "success", msg: "验签和内容核对通过", received, report });
     } catch (e) {
       show({
         state: "fail",
@@ -656,12 +657,87 @@ function Lab({ session, c, busy, setBusy, connect }) {
                   : "签名返回后自动验证。")}
             </p>
           </div>
+          {tx && !result?.report && (
+            <div className="broadcast pending">
+              <div className="bar">
+                <b>是否符合广播条件</b>
+                <strong>待检查</strong>
+              </div>
+              <p>收到交易签名后自动预检，不会广播。</p>
+            </div>
+          )}
+          {tx && result?.report && (
+            <BroadcastCheck chain={c} params={request} report={result.report} />
+          )}
           {result?.report && <Checks report={result.report} tx={tx} />}
           {result?.received && (
             <ResponseView received={result.received} tx={tx} chain={c.name} />
           )}
         </article>
       </aside>
+    </div>
+  );
+}
+function BroadcastCheck({ chain, params, report }) {
+  const [run, retry] = useState(0);
+  const [result, set] = useState(null);
+  useEffect(() => {
+    let active = true,
+      expiry;
+    const controller = new AbortController();
+    const timeout = setTimeout(() => {
+      controller.abort();
+      active = false;
+      set({ status: "unknown", reasons: ["节点查询超时，请重新检查。"] });
+    }, 12000);
+    set(null);
+    preflight(chain, params, report, controller.signal).then((value) => {
+      if (!active) return;
+      clearTimeout(timeout);
+      const now = Date.now();
+      set({ ...value, at: new Date(now).toLocaleTimeString() });
+      if (value.status === "ready") {
+        const ttl = Math.min(30000, (value.expires ?? Infinity) - now);
+        expiry = setTimeout(
+          () =>
+            set({
+              status: "unknown",
+              reasons: ["检查结果已过期，请重新检查链上状态。"],
+            }),
+          Math.max(0, ttl),
+        );
+      }
+    });
+    return () => {
+      active = false;
+      controller.abort();
+      clearTimeout(timeout);
+      clearTimeout(expiry);
+    };
+  }, [chain, params, report, run]);
+  const status = result?.status ?? "pending";
+  return (
+    <div className={"broadcast " + status} aria-live="polite">
+      <div className="bar">
+        <b>是否符合广播条件</b>
+        <strong>
+          {
+            {
+              ready: "符合",
+              blocked: "不符合",
+              unknown: "无法确认",
+              pending: "检查中…",
+            }[status]
+          }
+        </strong>
+      </div>
+      {result?.reasons.map((reason, i) => (
+        <p key={i}>{reason}</p>
+      ))}
+      <div className="bar">
+        <small>{result?.at} 仅预检，未广播，不保证上链成功。</small>
+        {result && <button onClick={() => retry(run + 1)}>重新检查</button>}
+      </div>
     </div>
   );
 }

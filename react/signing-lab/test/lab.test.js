@@ -223,6 +223,11 @@ for (const tap of [false, true])
         btc.transaction(from, { to: from, value, fee: "300" }, read);
       const op = await build(1n);
       assert.equal(op.params.broadcast, false);
+      const verdict = await btc.preflight(op.params, [], null, async () => ({
+        spent: false,
+      }));
+      assert.equal(verdict.status, "blocked");
+      assert(verdict.reasons.some((r) => r.includes("粉尘")));
       assert.equal(op.params.autoFinalize, false);
       const signed = Psbt.fromBase64(op.params.psbt, { network });
       if (tap) {

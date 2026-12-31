@@ -1,3 +1,4 @@
+import { blocked, readJson } from "./preflight.js";
 import { operation, compare, signer, detached } from "./verification.js";
 import * as ecc from "@bitcoinerlab/secp256k1";
 import {
@@ -234,4 +235,48 @@ export function transactionSignature(r) {
   const input = parsePsbt(r).data.inputs[0];
   const bytes = input.tapKeySig ?? input.partialSig?.[0]?.signature;
   return bytes?.toString("hex");
+}
+
+export async function preflight(params, _diffs, signal, read = readJson) {
+  const psbt = parsePsbt(params);
+  const reasons = ["钱包返回的是未最终封装的 PSBT，不能直接广播。"];
+  for (const [i, o] of psbt.txOutputs.entries()) {
+    const dust =
+      o.script.length === 22
+        ? 294
+        : o.script.length === 34
+          ? 330
+          : o.script.length === 23
+            ? 540
+            : 546;
+    if (o.value < dust)
+      reasons.push(
+        "输出 " +
+          i +
+          " 为 " +
+          o.value +
+          " sat，低于常见粉尘阈值 " +
+          dust +
+          " sat。",
+      );
+  }
+  const input = psbt.txInputs[0];
+  try {
+    const id = Buffer.from(input.hash).reverse().toString("hex");
+    const state = await read(
+      "https://mempool.space/testnet/api/tx/" + id + "/outspend/" + input.index,
+      null,
+      signal,
+    );
+    reasons.push(
+      state.spent === true
+        ? "原 UTXO 已花费。"
+        : state.spent === false
+          ? "原 UTXO 尚未花费。"
+          : "无法确认 UTXO 状态。",
+    );
+  } catch {
+    reasons.push("未能查询 UTXO 状态。");
+  }
+  return blocked(...reasons);
 }

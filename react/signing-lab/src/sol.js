@@ -1,3 +1,4 @@
+import { ready, blocked, unknown, rpc as readRpc } from "./preflight.js";
 import { operation, compare, signer, detached } from "./verification.js";
 import {
   Connection,
@@ -164,4 +165,30 @@ export function transactionSignature(r) {
     VersionedTransaction.deserialize(Buffer.from(r.transaction, "base64"))
       .signatures[0],
   );
+}
+
+export async function preflight(
+  params,
+  _diffs,
+  signal,
+  query = (method, args) =>
+    readRpc("https://api.devnet.solana.com", method, args, signal),
+) {
+  const { value } = await query("simulateTransaction", [
+    params.transaction,
+    {
+      sigVerify: false,
+      replaceRecentBlockhash: false,
+      encoding: "base64",
+      commitment: "confirmed",
+    },
+  ]);
+  if (!value || !("err" in value)) return unknown("节点未返回模拟状态。");
+  if (value.err)
+    return blocked(
+      value.err === "BlockhashNotFound"
+        ? "区块哈希已过期或不可用，请重新构建交易。"
+        : "Solana 模拟失败：" + JSON.stringify(value.err).slice(0, 160),
+    );
+  return ready("Devnet 使用原区块哈希模拟成功。签名已在本地验证。");
 }

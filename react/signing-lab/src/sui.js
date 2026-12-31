@@ -1,3 +1,4 @@
+import { ready, blocked, unknown } from "./preflight.js";
 import { operation, compare, signer, detached } from "./verification.js";
 import { Transaction, coinWithBalance } from "@mysten/sui/transactions";
 import { SuiGrpcClient } from "@mysten/sui/grpc";
@@ -65,4 +66,31 @@ export async function transaction(
     : tx.splitCoins(tx.gas, [value])[0];
   tx.transferObjects([coin], to);
   return intent(from, await tx.build({ client }), "transaction");
+}
+
+export async function preflight(
+  params,
+  _diffs,
+  signal,
+  client = new SuiGrpcClient({
+    network: "testnet",
+    baseUrl: "https://fullnode.testnet.sui.io:443",
+  }),
+) {
+  const result = await client.core.simulateTransaction({
+    transaction: Buffer.from(params.transaction, "base64"),
+    checksEnabled: true,
+    signal,
+  });
+  if (result.gasPaymentMocked !== false)
+    return unknown("无法确认真实 Gas 支付对象。");
+  if (result.$kind === "FailedTransaction")
+    return blocked(
+      "Sui 模拟执行失败：" +
+        (result.FailedTransaction.status.error?.message ??
+          "请核对对象、余额和 Gas。"),
+    );
+  if (result.Transaction?.status?.success !== true)
+    return unknown("节点未确认交易执行状态。");
+  return ready("Sui Testnet 已使用交易中的 Gas 支付信息完成模拟。");
 }

@@ -499,3 +499,45 @@ nav button {
 .difference div:last-child code {
   color: #a83d12;
 }
+.broadcast {
+  margin: 14px 0;
+  padding: 15px;
+  border: 1px solid #dce4f2;
+  background: #f6f8fc;
+  border-radius: 12px;
+  overflow-wrap: anywhere;
+}
+.broadcast.ready {
+  background: #effbf6;
+  border-color: #b2e7d3;
+}
+.broadcast.blocked {
+  background: #fff5f3;
+  border-color: #f5c9c2;
+}
+.broadcast.unknown {
+  background: #fffaec;
+  border-color: #edd9a4;
+}
+.broadcast.ready strong {
+  color: #007451;
+}
+.broadcast.blocked strong {
+  color: #ac3022;
+}
+.broadcast.unknown strong {
+  color: #875410;
+}
+.broadcast p {
+  color: #354460;
+  margin: 7px 0;
+}
+.broadcast small {
+  font-size: 12px;
+}
+.broadcast button {
+  padding: 5px;
+  color: var(--blue);
+  white-space: nowrap;
+  font-size: 13px;
+}
