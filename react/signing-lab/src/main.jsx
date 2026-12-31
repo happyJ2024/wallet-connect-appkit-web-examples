@@ -422,7 +422,7 @@ function Lab({ session, c, busy, setBusy, connect }) {
   return (
     <div className="columns">
       <article>
-        <h2>签名请求</h2>
+        <h2>{btc ? "Bitcoin Testnet4 · 签名请求" : "签名请求"}</h2>
         <fieldset disabled={busy}>
           {btc && (
             <>
@@ -549,9 +549,11 @@ function Lab({ session, c, busy, setBusy, connect }) {
               )}
               {c.name === "Bitcoin" && (
                 <p>
-                  支持单笔 {mode === "q" ? "P2WPKH" : "P2TR Key Path"}{" "}
+                  支持单笔{" "}
+                  {mode === "q" ? "P2WPKH" : "P2TR Key Path"}{" "}
                   输入。验签后在浏览器本地 finalize，不广播。1 sat
-                  低于常规转账的粉尘阈值。
+                  低于常规转账的粉尘阈值。钱包会话沿用旧测试网标识，请确认钱包使用
+                  Testnet4。
                 </p>
               )}
               {(c.name === "Bitcoin" || (c.name === "TRON" && custom)) && (

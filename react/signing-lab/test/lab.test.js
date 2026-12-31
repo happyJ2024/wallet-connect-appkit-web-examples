@@ -230,6 +230,18 @@ for (const tap of [false, true])
       });
       const build = (value) =>
         btc.transaction(from, { to: from, value, fee: "300" }, read);
+      const transferParams = { to: from, value: 1n, fee: "300" };
+      for (const [entries, reason] of [
+        [[], /没有可用 UTXO/],
+        [[{ status: { confirmed: false }, value: 4000 }], /均未确认/],
+        [[{ status: { confirmed: true }, value: 300 }], /最大单笔/],
+        [[{ status: { confirmed: true }, value: 302 }], /找零最多/],
+      ]) {
+        await assert.rejects(
+          btc.transaction(from, transferParams, async () => ({ json: () => entries })),
+          reason,
+        );
+      }
       const op = await build(1n);
       assert.equal(op.params.broadcast, false);
       assert.equal(op.params.autoFinalize, false);
@@ -268,7 +280,7 @@ for (const tap of [false, true])
               "tx/" + prev.getId() + "/status",
               "v1/fees/recommended",
             ].some(
-              (path) => url === "https://mempool.space/testnet/api/" + path,
+              (path) => url === "https://mempool.space/testnet4/api/" + path,
             ),
           );
           return { spent, confirmed, minimumFee };

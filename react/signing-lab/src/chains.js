@@ -17,7 +17,8 @@ export const chains = [
   ],
   [
     "Bitcoin",
-    "Testnet",
+    "Testnet4",
+    // ColorWallet uses this legacy session ID for its Testnet4 accounts.
     "bip122:000000000933ea01ad0ee984209779ba",
     "BTC",
     null,

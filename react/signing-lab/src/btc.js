@@ -22,6 +22,7 @@ import { Buffer } from "buffer";
 import { check, amount } from "./chains.js";
 initEccLib(ecc);
 const network = networks.testnet;
+const testnet4 = "https://mempool.space/testnet4/api/";
 export function message(from, text, protocol = "ecdsa") {
   const script = address.toOutputScript(from, network);
   check(
@@ -77,8 +78,8 @@ function fields(tx) {
   };
 }
 async function read(path) {
-  const r = await fetch("https://mempool.space/testnet/api/" + path);
-  check(r.ok, "Bitcoin Testnet UTXO 查询失败");
+  const r = await fetch(testnet4 + path);
+  check(r.ok, "Bitcoin Testnet4 数据查询失败");
   return r;
 }
 export async function transaction(from, { to, value, fee }, get = read) {
@@ -91,16 +92,25 @@ export async function transaction(from, { to, value, fee }, get = read) {
   const target = address.toOutputScript(to, network);
   const cost = value + amount(fee);
   const utxos = await (await get("address/" + from + "/utxo")).json();
-  const u = utxos
-    .filter(
-      (x) =>
-        x.status.confirmed &&
-        BigInt(x.value) >= cost &&
-        (BigInt(x.value) === cost ||
-          BigInt(x.value) - cost >= (tap ? 330n : 294n)),
-    )
-    .sort((a, b) => a.value - b.value)[0];
-  check(u, "没有足够的单笔已确认 UTXO，或找零低于粉尘阈值");
+  check(utxos.length, "Testnet4 上该地址没有可用 UTXO，请核对网络和签名地址。");
+  const confirmed = utxos
+    .filter((x) => x.status.confirmed)
+    .sort((a, b) => a.value - b.value);
+  check(confirmed.length, "Testnet4 上的 UTXO 均未确认，请等待区块确认。");
+  const largest = confirmed.at(-1).value;
+  check(
+    BigInt(largest) >= cost,
+    `Testnet4 最大单笔已确认 UTXO 为 ${largest} sat，转账含手续费需 ${cost} sat。当前不合并多笔输入。`,
+  );
+  const dust = tap ? 330n : 294n;
+  const u = confirmed.find((x) => {
+    const change = BigInt(x.value) - cost;
+    return change === 0n || change >= dust;
+  });
+  check(
+    u,
+    `Testnet4 可用输入的找零最多为 ${BigInt(largest) - cost} sat，低于 ${dust} sat。请调整金额，使找零为 0 或至少 ${dust} sat。`,
+  );
   const prev = Transaction.fromHex(
     await (await get("tx/" + u.txid + "/hex")).text(),
   );
@@ -299,11 +309,10 @@ export async function preflight(report, _diffs, signal, read = readJson) {
       );
   }
   if (fee <= 0) reasons.push("矿工费必须为正。");
-  const base = "https://mempool.space/testnet/api/";
   const [state, confirmation, fees] = await Promise.allSettled([
-    read(base + "tx/" + prevId + "/outspend/" + index, null, signal),
-    read(base + "tx/" + prevId + "/status", null, signal),
-    read(base + "v1/fees/recommended", null, signal),
+    read(testnet4 + "tx/" + prevId + "/outspend/" + index, null, signal),
+    read(testnet4 + "tx/" + prevId + "/status", null, signal),
+    read(testnet4 + "v1/fees/recommended", null, signal),
   ]);
   const spent = state.value?.spent,
     confirmed = confirmation.value?.confirmed,
