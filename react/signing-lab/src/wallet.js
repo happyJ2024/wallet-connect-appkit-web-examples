@@ -26,7 +26,7 @@ export function pair(client) {
         chains: [c.id],
         methods: [
           c.msg,
-          c.tx,
+          ...(c.tx ? [c.tx] : []),
           ...(c.name === "Bitcoin" ? ["getAccountAddresses"] : []),
         ],
         events: ["accountsChanged", "chainChanged"],

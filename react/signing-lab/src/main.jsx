@@ -19,7 +19,7 @@ import {
   notifyChain,
 } from "./wallet";
 import "./style.css";
-import { assetFor, minimum, parseUnits, presets } from "./assets.js";
+import { assetFor, defaultAmount, parseUnits, presets } from "./assets.js";
 
 function Icon({ i }) {
   const paths = [
@@ -316,7 +316,7 @@ function Lab({ session, c, busy, setBusy, connect }) {
     kind: "message",
     text: "helloworld",
     to: "",
-    amount: minimum(assetFor(c, "native").decimal),
+    amount: defaultAmount(c, "native"),
     gasNative: "21000",
     gasToken: "100000",
     token: "",
@@ -327,7 +327,12 @@ function Lab({ session, c, busy, setBusy, connect }) {
   const [result, show] = useState(null),
     [request, preview] = useState(null);
   const taproot = btc && mode === "p";
-  const kind = taproot ? "transaction" : form.kind;
+  const kinds = !c.tx
+    ? ["message"]
+    : taproot
+      ? ["transaction"]
+      : ["message", "transaction"];
+  const kind = kinds.includes(form.kind) ? form.kind : kinds[0];
   const { text, to, asset, fee } = form,
     tx = kind === "transaction",
     custom = asset !== "native";
@@ -348,7 +353,7 @@ function Lab({ session, c, busy, setBusy, connect }) {
     update({
       ...form,
       [k]: v,
-      ...(k === "asset" ? { amount: minimum(assetFor(c, v).decimal) } : {}),
+      ...(k === "asset" ? { amount: defaultAmount(c, v) } : {}),
     });
     show(null);
     preview(null);
@@ -467,18 +472,17 @@ function Lab({ session, c, busy, setBusy, connect }) {
             </label>
           )}
           <div className="tabs">
-            {(taproot ? ["transaction"] : ["message", "transaction"]).map(
-              (k) => (
-                <button
-                  key={k}
-                  className={kind === k ? "on" : ""}
-                  onClick={() => change("kind", k)}
-                >
-                  {k === "transaction" ? "交易签名" : "消息签名"}
-                </button>
-              ),
-            )}
+            {kinds.map((k) => (
+              <button
+                key={k}
+                className={kind === k ? "on" : ""}
+                onClick={() => change("kind", k)}
+              >
+                {k === "transaction" ? "交易签名" : "消息签名"}
+              </button>
+            ))}
           </div>
+          {!c.tx && <p>TRON Shasta 仅支持消息签名。</p>}
           {taproot && (
             <p>Taproot 仅支持交易签名。签消息请切换至 SegWit · P2WPKH。</p>
           )}
@@ -549,16 +553,15 @@ function Lab({ session, c, busy, setBusy, connect }) {
               )}
               {c.name === "Bitcoin" && (
                 <p>
-                  支持单笔{" "}
-                  {mode === "q" ? "P2WPKH" : "P2TR Key Path"}{" "}
-                  输入。验签后在浏览器本地 finalize，不广播。1 sat
-                  低于常规转账的粉尘阈值。钱包会话沿用旧测试网标识，请确认钱包使用
-                  Testnet4。
+                  支持单笔 {mode === "q" ? "P2WPKH" : "P2TR Key Path"}{" "}
+                  输入。验签后在浏览器本地 finalize，不广播。默认 1,000
+                  sat，可手动修改 BTC
+                  数量。钱包会话沿用旧测试网标识，请确认钱包使用 Testnet4。
                 </p>
               )}
-              {(c.name === "Bitcoin" || (c.name === "TRON" && custom)) && (
+              {btc && (
                 <label>
-                  {c.name === "Bitcoin" ? "矿工费 · sat" : "费用上限 · sun"}
+                  矿工费 · sat
                   <input inputMode="numeric" {...bind("fee")} />
                 </label>
               )}

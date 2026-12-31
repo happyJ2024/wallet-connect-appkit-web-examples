@@ -238,7 +238,9 @@ for (const tap of [false, true])
         [[{ status: { confirmed: true }, value: 302 }], /找零最多/],
       ]) {
         await assert.rejects(
-          btc.transaction(from, transferParams, async () => ({ json: () => entries })),
+          btc.transaction(from, transferParams, async () => ({
+            json: () => entries,
+          })),
           reason,
         );
       }
@@ -341,13 +343,16 @@ for (const tap of [false, true])
       );
     },
   );
-test("Only the ten signing methods can reach the signer", async () => {
+test("Only the nine signing methods can reach the signer", async () => {
   const calls = [];
   for (const c of chains) {
     const session = {
       topic: "t",
       namespaces: {
-        [c.id]: { accounts: [c.id + ":a"], methods: [c.msg, c.tx] },
+        [c.id]: {
+          accounts: [c.id + ":a"],
+          methods: [c.msg, c.tx ?? "tron_signTransaction"],
+        },
       },
     };
     for (const kind of ["message", "transaction"]) {
@@ -373,7 +378,6 @@ test("Only the ten signing methods can reach the signer", async () => {
     "solana_signMessage",
     "solana_signTransaction",
     "tron_signMessage",
-    "tron_signTransaction",
     "sui_signPersonalMessage",
     "sui_signTransaction",
   ]);
@@ -513,7 +517,24 @@ test("Sui · build and verify SUI and Coin<T> with local object fixtures", async
   }
 });
 
-import { assetFor, presets, minimum, parseUnits } from "../src/assets.js";
+import {
+  assetFor,
+  defaultAmount,
+  presets,
+  minimum,
+  parseUnits,
+} from "../src/assets.js";
+test("Bitcoin starts at 1000 sat and accepts custom amounts", () => {
+  for (const c of chains) {
+    const { decimal } = assetFor(c, "native");
+    assert.equal(
+      parseUnits(defaultAmount(c, "native"), decimal),
+      c.name === "Bitcoin" ? 1000n : 1n,
+    );
+  }
+  assert.equal(parseUnits("0.00000001", 8), 1n);
+  assert.equal(parseUnits("0.00001234", 8), 1234n);
+});
 test("Nine assets · exact integer conversion and minimum amounts", () => {
   const assets = chains.flatMap((c) => [
     assetFor(c, "native"),
@@ -617,7 +638,7 @@ test("One proposal covers all five networks and routes changes through a single 
     assert.deepEqual(n.chains, [c.id]);
     assert.deepEqual(n.methods, [
       c.msg,
-      c.tx,
+      ...(c.name === "TRON" ? [] : [c.tx]),
       ...(c.name === "Bitcoin" ? ["getAccountAddresses"] : []),
     ]);
     session.namespaces[ns] = { ...n, accounts: [c.id + ":account"] };

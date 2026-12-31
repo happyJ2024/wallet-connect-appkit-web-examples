@@ -53,7 +53,7 @@ export const chains = [
     "TRX",
     "TRC-20",
     "tron_signMessage",
-    "tron_signTransaction",
+    null,
     "TIP-191 · signMessageV2",
     "Protobuf · ref_block / expiration / txID",
     "TRC-20 合约地址",
@@ -157,6 +157,7 @@ export async function sign(
   onReceived,
 ) {
   const method = kind === "message" ? c.msg : c.tx;
+  check(method, c.name + " " + c.net + " 仅支持消息签名");
   check(
     approved(session, c).some(
       (a) =>

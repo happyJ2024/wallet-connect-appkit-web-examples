@@ -34,6 +34,10 @@ export function assetFor(c, choice) {
   if (choice === "token" && c.token) return { decimal: 0, symbol: "最小单位" };
   throw Error("资产未配置");
 }
+export function defaultAmount(c, choice) {
+  if (c.name === "Bitcoin" && choice === "native") return "0.00001000";
+  return minimum(assetFor(c, choice).decimal);
+}
 export function minimum(decimal) {
   return decimal ? "0." + "0".repeat(decimal - 1) + "1" : "1";
 }
